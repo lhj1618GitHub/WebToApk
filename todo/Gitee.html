@@ -201,7 +201,7 @@
   function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2800); }
 
   function formatSize(n) { if (n == null) return ''; if (n < 1024) return n + ' B'; if (n < 1024*1024) return (n/1024).toFixed(1) + ' KB'; return (n/1024/1024).toFixed(2) + ' MB'; }
-  const TEXT_EXTS = new Set(['txt','md','markdown','json','xml','yaml','yml','html','htm','css','scss','less','js','mjs','cjs','ts','jsx','tsx','vue','kt','java','py','go','rs','c','cc','cpp','h','hpp','cs','php','rb','pl','lua','r','swift','dart','gradle','properties','gitignore','gitattributes','editorconfig','cfg','ini','conf','toml','env','sh','bash','zsh','bat','ps1','sql','log','csv','tsv']);
+  const TEXT_EXTS = new Set(['txt','md','markdown','json','json5','jsonc','geojson','xml','yaml','yml','html','htm','css','scss','less','js','mjs','cjs','ts','jsx','tsx','vue','kt','java','py','go','rs','c','cc','cpp','h','hpp','cs','php','rb','pl','lua','r','swift','dart','gradle','properties','gitignore','gitattributes','editorconfig','cfg','ini','conf','toml','env','sh','bash','zsh','bat','ps1','sql','log','csv','tsv']);
   function looksLikeText(name) { if (name.startsWith('.')) return true; const ext = name.split('.').pop().toLowerCase(); return TEXT_EXTS.has(ext); }
   const IMG_EXTS = new Set(['png','jpg','jpeg','gif','svg','webp','bmp','ico']);
   function looksLikeImage(name) { const ext = name.split('.').pop().toLowerCase(); return IMG_EXTS.has(ext); }
@@ -215,7 +215,8 @@
     const map = {
       png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml',
       webp: 'image/webp', bmp: 'image/bmp', ico: 'image/x-icon', pdf: 'application/pdf', zip: 'application/zip',
-      json: 'application/json', md: 'text/markdown', markdown: 'text/markdown', txt: 'text/plain',
+      json: 'application/json', json5: 'application/json5', jsonc: 'application/json',
+      md: 'text/markdown', markdown: 'text/markdown', txt: 'text/plain',
       csv: 'text/csv', tsv: 'text/tab-separated-values', html: 'text/html', htm: 'text/html',
       css: 'text/css', js: 'text/javascript', xml: 'application/xml', yml: 'text/yaml', yaml: 'text/yaml'
     };
@@ -576,16 +577,11 @@
       container.append(box);
       return;
     }
-    if (ext === 'json') {
-      let pretty = textContent;
-      try { pretty = JSON.stringify(JSON.parse(textContent), null, 2); } catch (_) {}
-      container.append(el('pre', { class: 'code-preview' }, el('code', {}, pretty)));
-      return;
-    }
     if (ext === 'csv' || ext === 'tsv') {
       renderCsv(container, textContent, ext === 'tsv' ? '\t' : ',');
       return;
     }
+    // JSON / JSON5 / JSONC 等一律按原文文本显示与编辑，不重新格式化，避免与仓库内容不一致
     container.append(el('pre', { class: 'code-preview' }, el('code', {}, textContent)));
   }
 
@@ -966,7 +962,7 @@
 
   function showUploadDialog() {
     const input = el('input', { type: 'file' }); const nameInput = el('input', { type: 'text', placeholder: '留空则使用原文件名' });
-    showModal({ title: '上传文件', build: (body) => body.append(el('label', {}, '选择文件'), input, el('label', {}, '目标路径（相对当前目录）'), nameInput, el('div', { class: 'hint' }, '仅支持文本文件（txt/md/json/xml/代码等）。', el('br'), '二进制文件请到 Releases 里作为附件上传。')), buttons: [{ label: '取消', onClick: (close) => close() }, { label: '上传', class: 'primary', onClick: async (close) => { const f = input.files[0]; if (!f) return toast('请选择文件'); if (!looksLikeText(f.name)) return toast('二进制文件请通过 Releases 附件上传'); const rel = nameInput.value.trim() || f.name; const full = state.path ? state.path + '/' + rel : rel; try { const text = await f.text(); await createFile(full, text, `upload: ${full}`); close(); toast('已上传'); await refreshCurrentView(); } catch (e) { toast(e.message); } } }] });
+    showModal({ title: '上传文件', build: (body) => body.append(el('label', {}, '选择文件'), input, el('label', {}, '目标路径（相对当前目录）'), nameInput, el('div', { class: 'hint' }, '仅支持文本文件（txt/md/json/json5/xml/代码等）。', el('br'), '二进制文件请到 Releases 里作为附件上传。')), buttons: [{ label: '取消', onClick: (close) => close() }, { label: '上传', class: 'primary', onClick: async (close) => { const f = input.files[0]; if (!f) return toast('请选择文件'); if (!looksLikeText(f.name)) return toast('二进制文件请通过 Releases 附件上传'); const rel = nameInput.value.trim() || f.name; const full = state.path ? state.path + '/' + rel : rel; try { const text = await f.text(); await createFile(full, text, `upload: ${full}`); close(); toast('已上传'); await refreshCurrentView(); } catch (e) { toast(e.message); } } }] });
   }
 
   function showRenameDialog(item) {
