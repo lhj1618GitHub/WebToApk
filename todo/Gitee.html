@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Gitee 仓库管理 · Web 版（默认预览 + 编辑切换） -->
+<!-- Gitee 仓库管理 · Web 版（无缓存 · 实时同步） -->
 <html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="UTF-8">
@@ -166,6 +166,9 @@
   const API = 'https://gitee.com/api/v5';
   const state = { token: localStorage.getItem('gitee_token') || '', user: null, repos: [], repo: null, path: '', items: [] };
 
+  // 竞态令牌：防止旧请求覆盖新结果
+  let contentsReqId = 0;
+
   function el(tag, attrs, ...children) {
     const e = document.createElement(tag);
     if (attrs) for (const [k, v] of Object.entries(attrs)) {
@@ -194,9 +197,23 @@
   function encPath(p) { return p.split('/').map(encodeURIComponent).join('/'); }
   function tq(path) { const sep = path.includes('?') ? '&' : '?'; return `${path}${sep}access_token=${encodeURIComponent(state.token)}`; }
 
+  // ★ 缓存穿透：为每个 GET 请求附加唯一时间戳
+  function cacheBust(url) {
+    const sep = url.includes('?') ? '&' : '?';
+    return `${url}${sep}_t=${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  }
+
   async function api(path, options = {}) {
-    const url = path.startsWith('http') ? path : API + path;
-    const res = await fetch(url, options);
+    const baseUrl = path.startsWith('http') ? path : API + path;
+    const method = (options.method || 'GET').toUpperCase();
+    let url = baseUrl;
+    let opts = options;
+    if (method === 'GET') {
+      // ★ 禁用浏览器 HTTP 缓存 + 绕开 Gitee CDN 缓存
+      url = cacheBust(baseUrl);
+      opts = { ...options, cache: 'no-store' };
+    }
+    const res = await fetch(url, opts);
     if (res.status === 404) {
       const ct = res.headers.get('content-type') || '';
       const err = new Error(ct.includes('text/html') ? 'Gitee 404：路径或仓库不存在' : 'Gitee 404：请求的资源不存在');
@@ -237,7 +254,7 @@
   }
   function applyTheme(mode) { let r = mode; if (mode==='auto') r = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; document.documentElement.dataset.theme = r; }
 
-  // ============ 通用模态框（支持动态切换 header 按钮与 body 内容） ============
+  // ============ 通用模态框 ============
   function showModal({ title, wide = false, build, buttons = [], headerButtons = [], closable = true }) {
     const overlay = el('div', { class: 'overlay show' });
     const modal = el('div', { class: 'modal', style: wide ? 'max-width: 860px;' : '' });
@@ -301,7 +318,10 @@
     const encoded = normalized.split('/').map(encodeURIComponent).join('/');
     const branch = encodeURIComponent(default_branch || 'master');
     const prefix = kind === 'img' ? 'raw' : 'blob';
-    return `https://gitee.com/${owner}/${name}/${prefix}/${branch}/${encoded}`;
+    let result = `https://gitee.com/${owner}/${name}/${prefix}/${branch}/${encoded}`;
+    // ★ README 中的相对图片加时间戳，绕过 CDN 缓存
+    if (kind === 'img' && !url.includes('?')) result += `?_t=${Date.now()}`;
+    return result;
   }
 
   function renderMarkdown(src, baseDir) {
@@ -506,11 +526,9 @@
       return;
     }
 
-    // 其他代码 / 纯文本
     container.append(el('pre', { class: 'code-preview' }, el('code', {}, textContent)));
   }
 
-  // ★ 点击文件名默认预览；文本文件在预览面板 header 提供"编辑"
   async function previewFile(item) {
     const isImg = looksLikeImage(item.name);
     const isText = looksLikeText(item.name);
@@ -553,7 +571,8 @@
               await updateFile(item.path, ta.value, sha, `edit: ${item.path}`);
               m.close();
               toast('已保存');
-              await loadContents(state.path);
+              // ★ 强制全量刷新
+              await refreshCurrentView();
             } catch (e) { toast(e.message); }
         } }
       ]);
@@ -640,7 +659,7 @@
   }
 
   // ============ README 自动加载 ============
-  async function loadReadme() {
+  async function loadReadme(reqId) {
     if (!state.repo) return;
     const readmeItem = state.items.find(it => it.type === 'file' && /^readme\.(md|markdown)$/i.test(it.name));
     if (!readmeItem) return;
@@ -650,6 +669,8 @@
 
     try {
       const data = await api(contentsUrl(readmeItem.path));
+      // ★ 请求返回时若目录已切换，丢弃旧 README
+      if (reqId !== contentsReqId) { placeholder.remove(); return; }
       const content = b64Decode(data.content || '');
       placeholder.classList.remove('readme-loading');
       try { placeholder.innerHTML = renderMarkdown(content, state.path); }
@@ -662,7 +683,7 @@
 
   // ============ 登录/仓库 ============
   async function doLogin(token) {
-    const res = await fetch(`${API}/user?access_token=${encodeURIComponent(token)}`);
+    const res = await fetch(cacheBust(`${API}/user?access_token=${encodeURIComponent(token)}`), { cache: 'no-store' });
     if (!res.ok) throw new Error('令牌无效或已过期');
     state.user = await res.json();
     state.token = token;
@@ -727,13 +748,17 @@
   }
 
   async function loadContents(path) {
+    const reqId = ++contentsReqId;
     setMainLoading('加载中…');
     try {
       const data = await api(contentsUrl(path));
+      // ★ 过期响应直接丢弃，防止旧数据覆盖新数据
+      if (reqId !== contentsReqId) return;
       const items = Array.isArray(data) ? data : [data];
       state.items = items; state.path = path; renderFileList();
-      loadReadme();
+      loadReadme(reqId);
     } catch (e) {
+      if (reqId !== contentsReqId) return;
       state.path = ''; state.items = [];
       let msg = e.message;
       if (e.status === 404) {
@@ -752,6 +777,17 @@
     }
   }
 
+  // ★ 统一刷新入口：清除本地状态并强制拉取最新数据
+  async function refreshCurrentView() {
+    if (!state.repo) {
+      await loadRepos();
+      return;
+    }
+    // 清空本地缓存，避免任何残留显示
+    state.items = [];
+    await loadContents(state.path || '');
+  }
+
   function goUp() { const parts = state.path.split('/'); parts.pop(); loadContents(parts.join('/')); }
 
   // ============ 文件 CRUD ============
@@ -761,22 +797,22 @@
 
   async function collectFiles(path) { const data = await api(contentsUrl(path)); const items = Array.isArray(data) ? data : [data]; const files = []; for (const it of items) { if (it.type === 'file') files.push(it); else if (it.type === 'dir') files.push(...await collectFiles(it.path)); } return files; }
   async function deleteDir(path) { const files = await collectFiles(path); if (!files.length) throw new Error('目录为空，无需删除'); for (const f of files) await deleteFile(f.path, f.sha, `delete: ${f.path}`); }
-  async function deleteItem(item) { if (!confirm(`确定删除 ${item.name}？`)) return; try { if (item.type === 'file') await deleteFile(item.path, item.sha, `delete: ${item.path}`); else await deleteDir(item.path); toast('已删除'); await loadContents(state.path); } catch (e) { toast(e.message); } }
+  async function deleteItem(item) { if (!confirm(`确定删除 ${item.name}？`)) return; try { if (item.type === 'file') await deleteFile(item.path, item.sha, `delete: ${item.path}`); else await deleteDir(item.path); toast('已删除'); await refreshCurrentView(); } catch (e) { toast(e.message); } }
 
   function showNewFileDialog() {
     const pathInput = el('input', { type: 'text', placeholder: '路径，例如 src/main.txt' });
     const contentInput = el('textarea', { placeholder: '文件内容（可留空）' });
-    showModal({ title: '新建文件', build: (body) => body.append(el('label', {}, '文件路径（可包含目录，目录会自动创建）'), pathInput, el('label', {}, '文件内容'), contentInput), buttons: [{ label: '取消', onClick: (close) => close() }, { label: '创建', class: 'primary', onClick: async (close) => { const p = pathInput.value.trim(); if (!p) return toast('请输入路径'); const full = state.path ? state.path + '/' + p : p; try { await createFile(full, contentInput.value, `create: ${full}`); close(); toast('已创建'); await loadContents(state.path); } catch (e) { toast(e.message); } } }] });
+    showModal({ title: '新建文件', build: (body) => body.append(el('label', {}, '文件路径（可包含目录，目录会自动创建）'), pathInput, el('label', {}, '文件内容'), contentInput), buttons: [{ label: '取消', onClick: (close) => close() }, { label: '创建', class: 'primary', onClick: async (close) => { const p = pathInput.value.trim(); if (!p) return toast('请输入路径'); const full = state.path ? state.path + '/' + p : p; try { await createFile(full, contentInput.value, `create: ${full}`); close(); toast('已创建'); await refreshCurrentView(); } catch (e) { toast(e.message); } } }] });
   }
 
   function showUploadDialog() {
     const input = el('input', { type: 'file' }); const nameInput = el('input', { type: 'text', placeholder: '留空则使用原文件名' });
-    showModal({ title: '上传文件', build: (body) => body.append(el('label', {}, '选择文件'), input, el('label', {}, '目标路径（相对当前目录）'), nameInput, el('div', { class: 'hint' }, '仅支持文本文件（txt/md/json/xml/代码等）。', el('br'), '二进制文件请到 Releases 里作为附件上传（Gitee Contents API 只接受文本内容）。')), buttons: [{ label: '取消', onClick: (close) => close() }, { label: '上传', class: 'primary', onClick: async (close) => { const f = input.files[0]; if (!f) return toast('请选择文件'); if (!looksLikeText(f.name)) return toast('二进制文件请通过 Releases 附件上传'); const rel = nameInput.value.trim() || f.name; const full = state.path ? state.path + '/' + rel : rel; try { const text = await f.text(); await createFile(full, text, `upload: ${full}`); close(); toast('已上传'); await loadContents(state.path); } catch (e) { toast(e.message); } } }] });
+    showModal({ title: '上传文件', build: (body) => body.append(el('label', {}, '选择文件'), input, el('label', {}, '目标路径（相对当前目录）'), nameInput, el('div', { class: 'hint' }, '仅支持文本文件（txt/md/json/xml/代码等）。', el('br'), '二进制文件请到 Releases 里作为附件上传（Gitee Contents API 只接受文本内容）。')), buttons: [{ label: '取消', onClick: (close) => close() }, { label: '上传', class: 'primary', onClick: async (close) => { const f = input.files[0]; if (!f) return toast('请选择文件'); if (!looksLikeText(f.name)) return toast('二进制文件请通过 Releases 附件上传'); const rel = nameInput.value.trim() || f.name; const full = state.path ? state.path + '/' + rel : rel; try { const text = await f.text(); await createFile(full, text, `upload: ${full}`); close(); toast('已上传'); await refreshCurrentView(); } catch (e) { toast(e.message); } } }] });
   }
 
   function showRenameDialog(item) {
     const input = el('input', { type: 'text', value: item.path });
-    showModal({ title: '重命名 / 移动', build: (body) => body.append(el('label', {}, '新路径（可包含目录，实现移动）'), input, el('div', { class: 'hint' }, item.type === 'dir' ? '目录将递归移动内部所有文件（逐个读取、写入新路径、删除原路径）。' : '文件将读取原内容后写入新路径，再删除原路径。')), buttons: [{ label: '取消', onClick: (close) => close() }, { label: '确定', class: 'primary', onClick: async (close) => { const np = input.value.trim(); if (!np || np === item.path) return toast('路径未变化'); try { if (item.type === 'file') await renameFile(item.path, np); else await renameDir(item.path, np); close(); toast('已重命名'); await loadContents(state.path); } catch (e) { toast(e.message); } } }] });
+    showModal({ title: '重命名 / 移动', build: (body) => body.append(el('label', {}, '新路径（可包含目录，实现移动）'), input, el('div', { class: 'hint' }, item.type === 'dir' ? '目录将递归移动内部所有文件（逐个读取、写入新路径、删除原路径）。' : '文件将读取原内容后写入新路径，再删除原路径。')), buttons: [{ label: '取消', onClick: (close) => close() }, { label: '确定', class: 'primary', onClick: async (close) => { const np = input.value.trim(); if (!np || np === item.path) return toast('路径未变化'); try { if (item.type === 'file') await renameFile(item.path, np); else await renameDir(item.path, np); close(); toast('已重命名'); await refreshCurrentView(); } catch (e) { toast(e.message); } } }] });
   }
 
   async function renameFile(oldPath, newPath) { const data = await api(contentsUrl(oldPath)); const content = b64Decode(data.content || ''); await createFile(newPath, content, `rename: ${oldPath} -> ${newPath}`); await deleteFile(oldPath, data.sha, `rename: ${oldPath} -> ${newPath}`); }
