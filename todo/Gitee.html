@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Gitee 仓库管理 · Web 版（无缓存 · 实时同步） -->
+<!-- Gitee 仓库管理 · Web 版（含仓库列表管理） -->
 <html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="UTF-8">
@@ -83,20 +83,12 @@
 
   /* ============ README / 预览渲染样式 ============ */
   .readme-box {
-    margin-top: 20px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 16px 20px;
-    overflow: auto;
-    word-break: break-word;
-    line-height: 1.7;
-    font-size: 14px;
+    margin-top: 20px; border: 1px solid var(--border); border-radius: 8px;
+    padding: 16px 20px; overflow: auto; word-break: break-word;
+    line-height: 1.7; font-size: 14px;
   }
-  .readme-box.readme-loading {
-    color: var(--meta); font-size: 13px; text-align: center; padding: 20px; line-height: 1.7;
-  }
-  .readme-box h1, .readme-box h2, .readme-box h3,
-  .readme-box h4, .readme-box h5, .readme-box h6 {
+  .readme-box.readme-loading { color: var(--meta); font-size: 13px; text-align: center; padding: 20px; line-height: 1.7; }
+  .readme-box h1, .readme-box h2, .readme-box h3, .readme-box h4, .readme-box h5, .readme-box h6 {
     margin: 1.2em 0 0.6em; line-height: 1.3; font-weight: 600;
   }
   .readme-box > :first-child { margin-top: 0; }
@@ -132,9 +124,8 @@
 
   /* 代码 / 数据预览 */
   .code-preview {
-    margin: 0; padding: 14px;
-    background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
-    overflow: auto; max-height: 65vh;
+    margin: 0; padding: 14px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 6px; overflow: auto; max-height: 65vh;
     font-family: "SF Mono", Consolas, "Courier New", monospace;
     font-size: 13px; line-height: 1.6; white-space: pre;
   }
@@ -165,10 +156,9 @@
   'use strict';
   const API = 'https://gitee.com/api/v5';
   const state = { token: localStorage.getItem('gitee_token') || '', user: null, repos: [], repo: null, path: '', items: [] };
-
-  // 竞态令牌：防止旧请求覆盖新结果
   let contentsReqId = 0;
 
+  // ============ 工具 ============
   function el(tag, attrs, ...children) {
     const e = document.createElement(tag);
     if (attrs) for (const [k, v] of Object.entries(attrs)) {
@@ -197,7 +187,7 @@
   function encPath(p) { return p.split('/').map(encodeURIComponent).join('/'); }
   function tq(path) { const sep = path.includes('?') ? '&' : '?'; return `${path}${sep}access_token=${encodeURIComponent(state.token)}`; }
 
-  // ★ 缓存穿透：为每个 GET 请求附加唯一时间戳
+  // ★ 缓存穿透
   function cacheBust(url) {
     const sep = url.includes('?') ? '&' : '?';
     return `${url}${sep}_t=${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -209,7 +199,6 @@
     let url = baseUrl;
     let opts = options;
     if (method === 'GET') {
-      // ★ 禁用浏览器 HTTP 缓存 + 绕开 Gitee CDN 缓存
       url = cacheBust(baseUrl);
       opts = { ...options, cache: 'no-store' };
     }
@@ -276,19 +265,16 @@
     const header = el('header', {}, el('h2', {}, title), headerRight);
     const bodyEl = el('div', { class: 'body' });
     if (build) build(bodyEl, close);
-
     const footer = el('div', { class: 'footer' });
     for (const b of buttons) footer.append(el('button', {
       class: b.class || '',
       onclick: () => (b.onClick ? b.onClick(close) : close()),
     }, b.label));
-
     modal.append(header, bodyEl);
     if (buttons.length) modal.append(footer);
     overlay.append(modal);
     document.body.append(overlay);
     overlay.addEventListener('click', (e) => { if (e.target === overlay && closable) close(); });
-
     return { close, body: bodyEl, setHeaderButtons: applyHeaderButtons };
   }
 
@@ -319,7 +305,6 @@
     const branch = encodeURIComponent(default_branch || 'master');
     const prefix = kind === 'img' ? 'raw' : 'blob';
     let result = `https://gitee.com/${owner}/${name}/${prefix}/${branch}/${encoded}`;
-    // ★ README 中的相对图片加时间戳，绕过 CDN 缓存
     if (kind === 'img' && !url.includes('?')) result += `?_t=${Date.now()}`;
     return result;
   }
@@ -333,34 +318,27 @@
     src = src.replace(/^[ \t]*```([\w+\-.#/]*)[ \t]*\n([\s\S]*?)^[ \t]*```[ \t]*$/gm, (m, lang, code) => {
       const i = codeBlocks.length; codeBlocks.push({ lang, code }); return `\u0000CB${i}\u0000`;
     });
-
     let text = escapeHtml(src);
-
     text = text.replace(/`([^`\n]+)`/g, (m, c) => {
       const i = inlineCodes.length; inlineCodes.push(c); return `\u0000IC${i}\u0000`;
     });
-
     text = text.replace(/!\[([^\]]*)\]\(([^)\s]+?)(?:\s+&quot;([^&]*)&quot;)?\)/g, (m, alt, url, title) => {
       const resolved = resolveUrl(url, baseDir, 'img');
       const t = title ? ` title="${title}"` : '';
       return stash(`<img alt="${alt}" src="${resolved}"${t} loading="lazy">`);
     });
-
     text = text.replace(/\[([^\]]+)\]\(([^)\s]+?)(?:\s+&quot;([^&]*)&quot;)?\)/g, (m, label, url, title) => {
       const resolved = resolveUrl(url, baseDir, 'link');
       const t = title ? ` title="${title}"` : '';
       return stash(`<a href="${resolved}" target="_blank" rel="noopener noreferrer"${t}>${label}</a>`);
     });
-
     text = text.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>');
     text = text.replace(/__([^_\n]+?)__/g, '<strong>$1</strong>');
     text = text.replace(/~~([^~\n]+?)~~/g, '<del>$1</del>');
     text = text.replace(/(^|[^*\w])\*([^*\n]+?)\*/g, '$1<em>$2</em>');
     text = text.replace(/(^|[^_\w])_([^_\n]+?)_/g, '$1<em>$2</em>');
-
     text = text.replace(/\u0000PH(\d+)\u0000/g, (m, i) => inlineHtml[+i]);
     text = text.replace(/\u0000IC(\d+)\u0000/g, (m, i) => `<code>${inlineCodes[+i]}</code>`);
-
     return renderBlocks(text, codeBlocks);
   }
 
@@ -432,7 +410,7 @@
     return out.join('\n');
   }
 
-  // ============ 文件内容预览 ============
+  // ============ 文件预览 ============
   function renderCsv(container, content, sep) {
     const lines = content.split(/\r?\n/).filter(l => l.length);
     if (!lines.length) { container.append(el('div', { class: 'empty' }, '空文件')); return; }
@@ -479,82 +457,53 @@
 
     if (isImg) {
       const mime = ext === 'jpg' ? 'jpeg' : (ext === 'svg' ? 'svg+xml' : ext);
-      container.append(
-        el('div', { class: 'img-preview' },
-          el('img', { src: `data:image/${mime};base64,${rawB64}`, alt: item.name })
-        )
-      );
+      container.append(el('div', { class: 'img-preview' }, el('img', { src: `data:image/${mime};base64,${rawB64}`, alt: item.name })));
       return;
     }
-
     if (!isText) {
-      container.append(el('div', { class: 'empty' },
-        '二进制文件，无法预览。',
-        el('br'),
-        '可以下载，或通过 Releases 附件管理二进制资源。'
-      ));
+      container.append(el('div', { class: 'empty' }, '二进制文件，无法预览。', el('br'), '可以下载，或通过 Releases 附件管理二进制资源。'));
       return;
     }
-
     if (!rawB64 && item.size && item.size > 0) {
-      container.append(el('div', { class: 'empty' },
-        '文件过大或无法读取（可能超出 API 返回大小限制）。',
-        el('br'),
-        '建议下载后查看。'
-      ));
+      container.append(el('div', { class: 'empty' }, '文件过大或无法读取（可能超出 API 返回大小限制）。', el('br'), '建议下载后查看。'));
       return;
     }
-
     if (ext === 'md' || ext === 'markdown') {
       const box = el('div', { class: 'readme-box', style: 'margin-top:0;' });
       const baseDir = item.path.split('/').slice(0, -1).join('/');
-      try { box.innerHTML = renderMarkdown(textContent, baseDir); }
-      catch (_) { box.textContent = textContent; }
+      try { box.innerHTML = renderMarkdown(textContent, baseDir); } catch (_) { box.textContent = textContent; }
       container.append(box);
       return;
     }
-
     if (ext === 'json') {
       let pretty = textContent;
       try { pretty = JSON.stringify(JSON.parse(textContent), null, 2); } catch (_) {}
       container.append(el('pre', { class: 'code-preview' }, el('code', {}, pretty)));
       return;
     }
-
     if (ext === 'csv' || ext === 'tsv') {
       renderCsv(container, textContent, ext === 'tsv' ? '\t' : ',');
       return;
     }
-
     container.append(el('pre', { class: 'code-preview' }, el('code', {}, textContent)));
   }
 
   async function previewFile(item) {
     const isImg = looksLikeImage(item.name);
     const isText = looksLikeText(item.name);
-
-    let rawB64 = '';
-    let textContent = '';
-    let sha = '';
-
+    let rawB64 = '', textContent = '', sha = '';
     try {
       const data = await api(contentsUrl(item.path));
       sha = data.sha;
       rawB64 = (data.content || '').replace(/\s/g, '');
       if (isText && !isImg) textContent = b64Decode(rawB64);
-    } catch (e) {
-      return toast(e.message);
-    }
+    } catch (e) { return toast(e.message); }
 
     let editing = false;
-
     const m = showModal({
-      title: item.name,
-      wide: true,
+      title: item.name, wide: true,
       build: (body) => { renderPreview(body, item, rawB64, textContent); },
-      headerButtons: isText ? [
-        { label: '编辑', class: '', onClick: () => enterEdit() }
-      ] : []
+      headerButtons: isText ? [{ label: '编辑', class: '', onClick: () => enterEdit() }] : []
     });
 
     function enterEdit() {
@@ -569,24 +518,131 @@
         { label: '保存', class: 'primary', onClick: async () => {
             try {
               await updateFile(item.path, ta.value, sha, `edit: ${item.path}`);
-              m.close();
-              toast('已保存');
-              // ★ 强制全量刷新
+              m.close(); toast('已保存');
               await refreshCurrentView();
             } catch (e) { toast(e.message); }
         } }
       ]);
     }
-
     function exitEdit() {
       if (!editing) return;
       editing = false;
       m.body.innerHTML = '';
       renderPreview(m.body, item, rawB64, textContent);
-      m.setHeaderButtons([
-        { label: '编辑', class: '', onClick: () => enterEdit() }
-      ]);
+      m.setHeaderButtons([{ label: '编辑', class: '', onClick: () => enterEdit() }]);
     }
+  }
+
+  // ============ 仓库管理 API ============
+  async function createRepo(name, description, isPrivate) {
+    await api(tq('/user/repos'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: name,
+        description: description || '',
+        private: !!isPrivate,
+        auto_init: true
+      })
+    });
+  }
+
+  async function renameRepo(oldOwner, oldName, newName) {
+    await api(tq(`/repos/${oldOwner}/${oldName}`), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: newName })
+    });
+  }
+
+  async function deleteRepo(owner, name) {
+    await api(tq(`/repos/${owner}/${name}`), { method: 'DELETE' });
+  }
+
+  // ============ 仓库管理 UI ============
+  function showCreateRepoDialog() {
+    const nameInput = el('input', { type: 'text', placeholder: '仓库名称，如 my-project' });
+    const descInput = el('input', { type: 'text', placeholder: '描述（可选）' });
+    const privateCheck = el('input', { type: 'checkbox' });
+    showModal({
+      title: '新建仓库',
+      build: (body) => body.append(
+        el('label', {}, '仓库名称'), nameInput,
+        el('label', {}, '仓库描述'), descInput,
+        el('label', { style: 'display:flex; align-items:center; gap:8px; cursor:pointer;' },
+          privateCheck, '私有仓库'
+        )
+      ),
+      buttons: [
+        { label: '取消', onClick: (close) => close() },
+        { label: '创建', class: 'primary', onClick: async (close) => {
+            const name = nameInput.value.trim();
+            if (!name) return toast('请输入仓库名称');
+            if (!/^[A-Za-z0-9_.-]+$/.test(name)) return toast('仓库名称只能包含字母、数字、_ . -');
+            try {
+              await createRepo(name, descInput.value.trim(), privateCheck.checked);
+              close(); toast('仓库已创建');
+              await refreshCurrentView();
+            } catch (e) { toast(e.message); }
+        } }
+      ]
+    });
+    setTimeout(() => nameInput.focus(), 50);
+  }
+
+  function showRenameRepoDialog(repo) {
+    const parts = repo.full_name.split('/');
+    const owner = parts[0], oldName = parts[1];
+    const input = el('input', { type: 'text', value: oldName });
+    showModal({
+      title: '重命名仓库',
+      build: (body) => body.append(
+        el('label', {}, '新仓库名称'), input,
+        el('div', { class: 'hint' }, '仅修改仓库名称，路径中的所有者部分不变。')
+      ),
+      buttons: [
+        { label: '取消', onClick: (close) => close() },
+        { label: '确定', class: 'primary', onClick: async (close) => {
+            const newName = input.value.trim();
+            if (!newName) return toast('请输入新名称');
+            if (newName === oldName) return toast('名称未变化');
+            if (!/^[A-Za-z0-9_.-]+$/.test(newName)) return toast('名称只能包含字母、数字、_ . -');
+            try {
+              await renameRepo(owner, oldName, newName);
+              close(); toast('仓库已重命名');
+              await refreshCurrentView();
+            } catch (e) { toast(e.message); }
+        } }
+      ]
+    });
+    setTimeout(() => input.focus(), 50);
+  }
+
+  async function confirmDeleteRepo(repo) {
+    const parts = repo.full_name.split('/');
+    const owner = parts[0], name = parts[1];
+    if (!confirm(`确定删除仓库 "${repo.full_name}" 吗？\n\n此操作不可撤销，仓库内的所有文件、分支、Releases 等都将被永久删除。`)) return;
+    const confirmInput = el('input', { type: 'text', placeholder: '请输入仓库名称确认' });
+    showModal({
+      title: '确认删除仓库',
+      build: (body) => body.append(
+        el('div', { style: 'margin-bottom:12px; color:var(--danger);' }, `即将永久删除仓库：${repo.full_name}`),
+        el('label', {}, `请输入 "${name}" 以确认`),
+        confirmInput
+      ),
+      buttons: [
+        { label: '取消', onClick: (close) => close() },
+        { label: '删除', class: 'danger', onClick: async (close) => {
+            if (confirmInput.value.trim() !== name) return toast('输入的名称不匹配');
+            try {
+              await deleteRepo(owner, name);
+              close(); toast('仓库已删除');
+              await refreshCurrentView();
+            } catch (e) { toast(e.message); }
+        } }
+      ]
+    });
+    setTimeout(() => confirmInput.focus(), 50);
   }
 
   // ============ 渲染 ============
@@ -606,13 +662,28 @@
   function renderRepoList() {
     setHeaderMode('repoList');
     const m = $('#main'); m.innerHTML = '';
-    const list = el('div', { class: 'list' });
-    if (!state.repos.length) list.append(el('div', { class: 'empty' }, '没有仓库'));
-    for (const repo of state.repos) list.append(el('div', { class: 'item' },
-      el('span', { class: 'icon' }, '📦'),
-      el('span', { class: 'name', onclick: () => enterRepo(repo) }, repo.full_name),
-      el('span', { class: 'meta' }, repo.default_branch || 'master')
+
+    // 工具栏：新建仓库
+    m.append(el('div', { class: 'toolbar' },
+      el('button', { class: 'primary', onclick: showCreateRepoDialog }, '＋ 新建仓库')
     ));
+
+    const list = el('div', { class: 'list' });
+    if (!state.repos.length) list.append(el('div', { class: 'empty' }, '还没有仓库，点击上方「＋ 新建仓库」开始'));
+
+    for (const repo of state.repos) {
+      const row = el('div', { class: 'item' },
+        el('span', { class: 'icon' }, '📦'),
+        el('span', { class: 'name', onclick: () => enterRepo(repo) }, repo.full_name),
+        el('span', { class: 'meta' }, repo.default_branch || 'master')
+      );
+      const actions = el('div', { class: 'actions' },
+        el('button', { onclick: () => showRenameRepoDialog(repo) }, '重命名'),
+        el('button', { class: 'danger', onclick: () => confirmDeleteRepo(repo) }, '删除')
+      );
+      row.append(actions);
+      list.append(row);
+    }
     m.append(list);
     $('#title').textContent = '仓库列表';
   }
@@ -643,16 +714,17 @@
       const isDir = item.type === 'dir';
       const row = el('div', { class: 'item' },
         el('span', { class: 'icon' }, isDir ? '📁' : '📄'),
-        el('span', {
-          class: 'name',
-          onclick: () => (isDir ? loadContents(item.path) : previewFile(item))
-        }, item.name),
+        el('span', { class: 'name', onclick: () => (isDir ? loadContents(item.path) : previewFile(item)) }, item.name),
         el('span', { class: 'meta' }, isDir ? '' : formatSize(item.size))
       );
       const actions = el('div', { class: 'actions' });
-      if (!isDir) actions.append(el('button', { onclick: () => previewFile(item) }, '查看'));
-      actions.append(el('button', { onclick: () => showRenameDialog(item) }, '重命名'), el('button', { class: 'danger', onclick: () => deleteItem(item) }, '删除'));
-      row.append(actions); list.append(row);
+      // ★ 移除了“查看”按钮，仅保留重命名和删除
+      actions.append(
+        el('button', { onclick: () => showRenameDialog(item) }, '重命名'),
+        el('button', { class: 'danger', onclick: () => deleteItem(item) }, '删除')
+      );
+      row.append(actions);
+      list.append(row);
     }
     m.append(list);
     $('#title').textContent = state.repo.full_name + (state.path ? '/' + state.path : '');
@@ -663,25 +735,19 @@
     if (!state.repo) return;
     const readmeItem = state.items.find(it => it.type === 'file' && /^readme\.(md|markdown)$/i.test(it.name));
     if (!readmeItem) return;
-
     const placeholder = el('div', { class: 'readme-box readme-loading' }, '正在加载 README…');
     $('#main').append(placeholder);
-
     try {
       const data = await api(contentsUrl(readmeItem.path));
-      // ★ 请求返回时若目录已切换，丢弃旧 README
       if (reqId !== contentsReqId) { placeholder.remove(); return; }
       const content = b64Decode(data.content || '');
       placeholder.classList.remove('readme-loading');
       try { placeholder.innerHTML = renderMarkdown(content, state.path); }
-      catch (err) {
-        placeholder.textContent = 'README 渲染失败';
-        placeholder.classList.add('readme-loading');
-      }
+      catch (err) { placeholder.textContent = 'README 渲染失败'; placeholder.classList.add('readme-loading'); }
     } catch (e) { placeholder.remove(); }
   }
 
-  // ============ 登录/仓库 ============
+  // ============ 登录 / 仓库列表 / 目录 ============
   async function doLogin(token) {
     const res = await fetch(cacheBust(`${API}/user?access_token=${encodeURIComponent(token)}`), { cache: 'no-store' });
     if (!res.ok) throw new Error('令牌无效或已过期');
@@ -727,17 +793,14 @@
     const owner = parts[0], name = parts[1];
     let defaultBranch = repo.default_branch || 'master';
     let empty = false;
-
     setMainLoading('打开仓库…');
     try {
       const detail = await api(tq(`/repos/${owner}/${name}`));
       defaultBranch = detail.default_branch || defaultBranch;
       empty = !!detail.empty;
-    } catch (_) { /* 详情失败不阻塞 */ }
-
+    } catch (_) { /* 忽略 */ }
     state.repo = { owner, name, full_name: repo.full_name, default_branch: defaultBranch, empty };
     state.path = '';
-
     if (empty) {
       state.items = [];
       renderFileList();
@@ -752,7 +815,6 @@
     setMainLoading('加载中…');
     try {
       const data = await api(contentsUrl(path));
-      // ★ 过期响应直接丢弃，防止旧数据覆盖新数据
       if (reqId !== contentsReqId) return;
       const items = Array.isArray(data) ? data : [data];
       state.items = items; state.path = path; renderFileList();
@@ -762,11 +824,9 @@
       state.path = ''; state.items = [];
       let msg = e.message;
       if (e.status === 404) {
-        if (path === '') {
-          msg = `无法读取仓库内容。\n可能原因：\n1) 仓库为空（没有任何提交）\n2) 默认分支 "${state.repo?.default_branch || '未知'}" 不存在\n3) 无权访问该仓库`;
-        } else {
-          msg = `路径 "${path}" 不存在或无权访问`;
-        }
+        msg = path === ''
+          ? `无法读取仓库内容。\n可能原因：\n1) 仓库为空（没有任何提交）\n2) 默认分支 "${state.repo?.default_branch || '未知'}" 不存在\n3) 无权访问该仓库`
+          : `路径 "${path}" 不存在或无权访问`;
       }
       setMainError(
         el('div', {},
@@ -777,13 +837,8 @@
     }
   }
 
-  // ★ 统一刷新入口：清除本地状态并强制拉取最新数据
   async function refreshCurrentView() {
-    if (!state.repo) {
-      await loadRepos();
-      return;
-    }
-    // 清空本地缓存，避免任何残留显示
+    if (!state.repo) { await loadRepos(); return; }
     state.items = [];
     await loadContents(state.path || '');
   }
@@ -807,12 +862,12 @@
 
   function showUploadDialog() {
     const input = el('input', { type: 'file' }); const nameInput = el('input', { type: 'text', placeholder: '留空则使用原文件名' });
-    showModal({ title: '上传文件', build: (body) => body.append(el('label', {}, '选择文件'), input, el('label', {}, '目标路径（相对当前目录）'), nameInput, el('div', { class: 'hint' }, '仅支持文本文件（txt/md/json/xml/代码等）。', el('br'), '二进制文件请到 Releases 里作为附件上传（Gitee Contents API 只接受文本内容）。')), buttons: [{ label: '取消', onClick: (close) => close() }, { label: '上传', class: 'primary', onClick: async (close) => { const f = input.files[0]; if (!f) return toast('请选择文件'); if (!looksLikeText(f.name)) return toast('二进制文件请通过 Releases 附件上传'); const rel = nameInput.value.trim() || f.name; const full = state.path ? state.path + '/' + rel : rel; try { const text = await f.text(); await createFile(full, text, `upload: ${full}`); close(); toast('已上传'); await refreshCurrentView(); } catch (e) { toast(e.message); } } }] });
+    showModal({ title: '上传文件', build: (body) => body.append(el('label', {}, '选择文件'), input, el('label', {}, '目标路径（相对当前目录）'), nameInput, el('div', { class: 'hint' }, '仅支持文本文件（txt/md/json/xml/代码等）。', el('br'), '二进制文件请到 Releases 里作为附件上传。')), buttons: [{ label: '取消', onClick: (close) => close() }, { label: '上传', class: 'primary', onClick: async (close) => { const f = input.files[0]; if (!f) return toast('请选择文件'); if (!looksLikeText(f.name)) return toast('二进制文件请通过 Releases 附件上传'); const rel = nameInput.value.trim() || f.name; const full = state.path ? state.path + '/' + rel : rel; try { const text = await f.text(); await createFile(full, text, `upload: ${full}`); close(); toast('已上传'); await refreshCurrentView(); } catch (e) { toast(e.message); } } }] });
   }
 
   function showRenameDialog(item) {
     const input = el('input', { type: 'text', value: item.path });
-    showModal({ title: '重命名 / 移动', build: (body) => body.append(el('label', {}, '新路径（可包含目录，实现移动）'), input, el('div', { class: 'hint' }, item.type === 'dir' ? '目录将递归移动内部所有文件（逐个读取、写入新路径、删除原路径）。' : '文件将读取原内容后写入新路径，再删除原路径。')), buttons: [{ label: '取消', onClick: (close) => close() }, { label: '确定', class: 'primary', onClick: async (close) => { const np = input.value.trim(); if (!np || np === item.path) return toast('路径未变化'); try { if (item.type === 'file') await renameFile(item.path, np); else await renameDir(item.path, np); close(); toast('已重命名'); await refreshCurrentView(); } catch (e) { toast(e.message); } } }] });
+    showModal({ title: '重命名 / 移动', build: (body) => body.append(el('label', {}, '新路径（可包含目录，实现移动）'), input, el('div', { class: 'hint' }, item.type === 'dir' ? '目录将递归移动内部所有文件。' : '文件将读取原内容后写入新路径，再删除原路径。')), buttons: [{ label: '取消', onClick: (close) => close() }, { label: '确定', class: 'primary', onClick: async (close) => { const np = input.value.trim(); if (!np || np === item.path) return toast('路径未变化'); try { if (item.type === 'file') await renameFile(item.path, np); else await renameDir(item.path, np); close(); toast('已重命名'); await refreshCurrentView(); } catch (e) { toast(e.message); } } }] });
   }
 
   async function renameFile(oldPath, newPath) { const data = await api(contentsUrl(oldPath)); const content = b64Decode(data.content || ''); await createFile(newPath, content, `rename: ${oldPath} -> ${newPath}`); await deleteFile(oldPath, data.sha, `rename: ${oldPath} -> ${newPath}`); }
@@ -856,10 +911,7 @@
         { label: '保存', class: 'primary', onClick: async (close) => {
             const { owner, name } = state.repo;
             try {
-              await api(tq(`/repos/${owner}/${name}/releases/${rel.id}`), {
-                method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name: nameInput.value, body: bodyInput.value })
-              });
+              await api(tq(`/repos/${owner}/${name}/releases/${rel.id}`), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: nameInput.value, body: bodyInput.value }) });
               close(); toast('已更新');
             } catch (e) { toast(e.message); }
         } }
