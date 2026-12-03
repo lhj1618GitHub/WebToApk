@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Gitee 仓库管理 · Web 版（含目录 README 自动渲染） -->
+<!-- Gitee 仓库管理 · Web 版（默认预览 + 编辑切换） -->
 <html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="UTF-8">
@@ -81,7 +81,7 @@
   .theme-select { padding: 4px 8px; font-size: 13px; width: auto; }
   .hint { font-size: 12px; color: var(--meta); margin-top: 6px; line-height: 1.5; }
 
-  /* ============ README 渲染样式 ============ */
+  /* ============ README / 预览渲染样式 ============ */
   .readme-box {
     margin-top: 20px;
     border: 1px solid var(--border);
@@ -93,8 +93,7 @@
     font-size: 14px;
   }
   .readme-box.readme-loading {
-    color: var(--meta); font-size: 13px; text-align: center; padding: 20px;
-    line-height: 1.7;
+    color: var(--meta); font-size: 13px; text-align: center; padding: 20px; line-height: 1.7;
   }
   .readme-box h1, .readme-box h2, .readme-box h3,
   .readme-box h4, .readme-box h5, .readme-box h6 {
@@ -109,36 +108,42 @@
   .readme-box p { margin: 0.7em 0; }
   .readme-box ul, .readme-box ol { padding-left: 1.8em; margin: 0.7em 0; }
   .readme-box li { margin: 0.3em 0; }
-  .readme-box li > ul, .readme-box li > ol { margin: 0.3em 0; }
   .readme-box code {
     background: var(--panel); padding: 2px 6px; border-radius: 4px;
-    font-family: "SF Mono", Consolas, "Courier New", monospace;
-    font-size: 0.9em; color: var(--fg);
+    font-family: "SF Mono", Consolas, "Courier New", monospace; font-size: 0.9em; color: var(--fg);
   }
   .readme-box pre {
     background: var(--panel); border-radius: 6px; padding: 12px 14px;
-    overflow-x: auto; margin: 1em 0; line-height: 1.5;
-    border: 1px solid var(--border);
+    overflow-x: auto; margin: 1em 0; line-height: 1.5; border: 1px solid var(--border);
   }
   .readme-box pre code { background: transparent; padding: 0; font-size: 0.88em; }
   .readme-box blockquote {
-    margin: 1em 0; padding: 0.4em 1em;
-    border-left: 4px solid var(--accent);
-    color: var(--meta); background: var(--panel);
-    border-radius: 0 4px 4px 0;
+    margin: 1em 0; padding: 0.4em 1em; border-left: 4px solid var(--accent);
+    color: var(--meta); background: var(--panel); border-radius: 0 4px 4px 0;
   }
   .readme-box blockquote p { margin: 0.3em 0; }
   .readme-box a { color: var(--accent); text-decoration: none; }
   .readme-box a:hover { text-decoration: underline; }
   .readme-box img { max-width: 100%; height: auto; border-radius: 4px; margin: 0.5em 0; }
-  .readme-box table {
-    border-collapse: collapse; margin: 1em 0; max-width: 100%; display: block; overflow-x: auto;
-  }
-  .readme-box th, .readme-box td {
-    border: 1px solid var(--border); padding: 6px 10px; text-align: left;
-  }
+  .readme-box table { border-collapse: collapse; margin: 1em 0; max-width: 100%; display: block; overflow-x: auto; }
+  .readme-box th, .readme-box td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
   .readme-box th { background: var(--panel); font-weight: 600; }
   .readme-box hr { border: none; border-top: 1px solid var(--border); margin: 1.5em 0; }
+
+  /* 代码 / 数据预览 */
+  .code-preview {
+    margin: 0; padding: 14px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+    overflow: auto; max-height: 65vh;
+    font-family: "SF Mono", Consolas, "Courier New", monospace;
+    font-size: 13px; line-height: 1.6; white-space: pre;
+  }
+  .data-table-wrap { overflow: auto; max-height: 65vh; border: 1px solid var(--border); border-radius: 6px; }
+  .data-table-wrap table { border-collapse: collapse; min-width: 100%; font-size: 13px; }
+  .data-table-wrap th, .data-table-wrap td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; white-space: nowrap; }
+  .data-table-wrap th { background: var(--panel); position: sticky; top: 0; font-weight: 600; }
+  .img-preview { text-align: center; padding: 8px; }
+  .img-preview img { max-width: 100%; height: auto; border-radius: 4px; }
 </style>
 </head>
 <body>
@@ -178,8 +183,10 @@
   function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2800); }
 
   function formatSize(n) { if (n == null) return ''; if (n < 1024) return n + ' B'; if (n < 1024*1024) return (n/1024).toFixed(1) + ' KB'; return (n/1024/1024).toFixed(2) + ' MB'; }
-  const TEXT_EXTS = new Set(['txt','md','json','xml','yaml','yml','html','htm','css','js','ts','kt','java','py','go','rs','c','h','gradle','properties','gitignore','sh','sql','log']);
+  const TEXT_EXTS = new Set(['txt','md','markdown','json','xml','yaml','yml','html','htm','css','scss','less','js','mjs','cjs','ts','jsx','tsx','vue','kt','java','py','go','rs','c','cc','cpp','h','hpp','cs','php','rb','pl','lua','r','swift','dart','gradle','properties','gitignore','gitattributes','editorconfig','cfg','ini','conf','toml','env','sh','bash','zsh','bat','ps1','sql','log','csv','tsv']);
   function looksLikeText(name) { if (name.startsWith('.')) return true; const ext = name.split('.').pop().toLowerCase(); return TEXT_EXTS.has(ext); }
+  const IMG_EXTS = new Set(['png','jpg','jpeg','gif','svg','webp','bmp','ico']);
+  function looksLikeImage(name) { const ext = name.split('.').pop().toLowerCase(); return IMG_EXTS.has(ext); }
 
   function b64Encode(str) { const bytes = new TextEncoder().encode(str); let bin = ''; for (const b of bytes) bin += String.fromCharCode(b); return btoa(bin); }
   function b64Decode(str) { const bin = atob(str.replace(/\s/g, '')); const bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); return new TextDecoder().decode(bytes); }
@@ -230,35 +237,42 @@
   }
   function applyTheme(mode) { let r = mode; if (mode==='auto') r = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; document.documentElement.dataset.theme = r; }
 
-  // ============ 通用模态框 ============
+  // ============ 通用模态框（支持动态切换 header 按钮与 body 内容） ============
   function showModal({ title, wide = false, build, buttons = [], headerButtons = [], closable = true }) {
     const overlay = el('div', { class: 'overlay show' });
     const modal = el('div', { class: 'modal', style: wide ? 'max-width: 860px;' : '' });
     function close() { overlay.remove(); }
 
     const headerRight = el('div', { class: 'header-right' });
-    for (const b of headerButtons) {
-      headerRight.append(el('button', {
-        class: b.class || '',
-        onclick: () => (b.onClick ? b.onClick(close) : close()),
-      }, b.label));
+    function applyHeaderButtons(btns) {
+      headerRight.innerHTML = '';
+      for (const b of btns) {
+        headerRight.append(el('button', {
+          class: b.class || '',
+          onclick: () => (b.onClick ? b.onClick(close) : close()),
+        }, b.label));
+      }
+      if (closable) headerRight.append(el('button', { onclick: close, title: '关闭' }, '✕'));
     }
-    if (closable) headerRight.append(el('button', { onclick: close, title: '关闭' }, '✕'));
+    applyHeaderButtons(headerButtons);
 
     const header = el('header', {}, el('h2', {}, title), headerRight);
     const bodyEl = el('div', { class: 'body' });
     if (build) build(bodyEl, close);
+
     const footer = el('div', { class: 'footer' });
     for (const b of buttons) footer.append(el('button', {
       class: b.class || '',
       onclick: () => (b.onClick ? b.onClick(close) : close()),
     }, b.label));
+
     modal.append(header, bodyEl);
     if (buttons.length) modal.append(footer);
     overlay.append(modal);
     document.body.append(overlay);
     overlay.addEventListener('click', (e) => { if (e.target === overlay && closable) close(); });
-    return { close };
+
+    return { close, body: bodyEl, setHeaderButtons: applyHeaderButtons };
   }
 
   // ============ Markdown 渲染 ============
@@ -296,51 +310,37 @@
     const inlineHtml = [];
     function stash(html) { const i = inlineHtml.length; inlineHtml.push(html); return `\u0000PH${i}\u0000`; }
 
-    // 1. 提取围栏代码块（独占行的 ```）
     src = src.replace(/^[ \t]*```([\w+\-.#/]*)[ \t]*\n([\s\S]*?)^[ \t]*```[ \t]*$/gm, (m, lang, code) => {
-      const i = codeBlocks.length;
-      codeBlocks.push({ lang, code });
-      return `\u0000CB${i}\u0000`;
+      const i = codeBlocks.length; codeBlocks.push({ lang, code }); return `\u0000CB${i}\u0000`;
     });
 
-    // 2. HTML 转义
     let text = escapeHtml(src);
 
-    // 3. 提取行内代码
     text = text.replace(/`([^`\n]+)`/g, (m, c) => {
-      const i = inlineCodes.length;
-      inlineCodes.push(c);
-      return `\u0000IC${i}\u0000`;
+      const i = inlineCodes.length; inlineCodes.push(c); return `\u0000IC${i}\u0000`;
     });
 
-    // 4. 图片
     text = text.replace(/!\[([^\]]*)\]\(([^)\s]+?)(?:\s+&quot;([^&]*)&quot;)?\)/g, (m, alt, url, title) => {
       const resolved = resolveUrl(url, baseDir, 'img');
       const t = title ? ` title="${title}"` : '';
       return stash(`<img alt="${alt}" src="${resolved}"${t} loading="lazy">`);
     });
 
-    // 5. 链接
     text = text.replace(/\[([^\]]+)\]\(([^)\s]+?)(?:\s+&quot;([^&]*)&quot;)?\)/g, (m, label, url, title) => {
       const resolved = resolveUrl(url, baseDir, 'link');
       const t = title ? ` title="${title}"` : '';
       return stash(`<a href="${resolved}" target="_blank" rel="noopener noreferrer"${t}>${label}</a>`);
     });
 
-    // 6. 加粗、斜体、删除线
     text = text.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>');
     text = text.replace(/__([^_\n]+?)__/g, '<strong>$1</strong>');
     text = text.replace(/~~([^~\n]+?)~~/g, '<del>$1</del>');
     text = text.replace(/(^|[^*\w])\*([^*\n]+?)\*/g, '$1<em>$2</em>');
     text = text.replace(/(^|[^_\w])_([^_\n]+?)_/g, '$1<em>$2</em>');
 
-    // 7. 恢复行内 HTML 占位
     text = text.replace(/\u0000PH(\d+)\u0000/g, (m, i) => inlineHtml[+i]);
-
-    // 8. 恢复行内代码
     text = text.replace(/\u0000IC(\d+)\u0000/g, (m, i) => `<code>${inlineCodes[+i]}</code>`);
 
-    // 9. 块级渲染
     return renderBlocks(text, codeBlocks);
   }
 
@@ -349,13 +349,10 @@
     const out = [];
     let i = 0;
     const stack = [];
-
     function closeLists() { while (stack.length) out.push(`</${stack.pop()}>`); }
 
     while (i < lines.length) {
       const line = lines[i];
-
-      // 代码块占位
       const cb = line.match(/^\u0000CB(\d+)\u0000\s*$/);
       if (cb) {
         closeLists();
@@ -364,37 +361,17 @@
         out.push(`<pre><code${lang}>${escapeHtml(blk.code.replace(/\n$/, ''))}</code></pre>`);
         i++; continue;
       }
-
-      // 空行
       if (/^\s*$/.test(line)) { closeLists(); i++; continue; }
-
-      // 标题
       const hm = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
-      if (hm) {
-        closeLists();
-        const lv = hm[1].length;
-        out.push(`<h${lv}>${hm[2]}</h${lv}>`);
-        i++; continue;
-      }
-
-      // 水平线
-      if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
-        closeLists(); out.push('<hr>'); i++; continue;
-      }
-
-      // 引用
+      if (hm) { closeLists(); const lv = hm[1].length; out.push(`<h${lv}>${hm[2]}</h${lv}>`); i++; continue; }
+      if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { closeLists(); out.push('<hr>'); i++; continue; }
       if (/^\s*&gt;\s?/.test(line)) {
         closeLists();
         const q = [];
-        while (i < lines.length && /^\s*&gt;\s?/.test(lines[i])) {
-          q.push(lines[i].replace(/^\s*&gt;\s?/, ''));
-          i++;
-        }
+        while (i < lines.length && /^\s*&gt;\s?/.test(lines[i])) { q.push(lines[i].replace(/^\s*&gt;\s?/, '')); i++; }
         out.push(`<blockquote>${q.join('<br>')}</blockquote>`);
         continue;
       }
-
-      // 表格
       if (line.includes('|') && i + 1 < lines.length) {
         const sepLine = lines[i + 1].trim();
         if (/^\|?[\s:|-]+\|[\s:|-]*$/.test(sepLine) && sepLine.includes('-')) {
@@ -407,42 +384,190 @@
           const header = parseRow(line);
           i += 2;
           const rows = [];
-          while (i < lines.length && lines[i].includes('|') && !/^\s*$/.test(lines[i])) {
-            rows.push(parseRow(lines[i]));
-            i++;
-          }
+          while (i < lines.length && lines[i].includes('|') && !/^\s*$/.test(lines[i])) { rows.push(parseRow(lines[i])); i++; }
           let html = '<table><thead><tr>' + header.map(h => `<th>${h}</th>`).join('') + '</tr></thead><tbody>';
           for (const r of rows) html += '<tr>' + r.map(c => `<td>${c}</td>`).join('') + '</tr>';
           html += '</tbody></table>';
-          closeLists();
-          out.push(html);
+          closeLists(); out.push(html);
           continue;
         }
       }
-
-      // 无序列表
       const ulm = line.match(/^\s*[-*+]\s+(.+)$/);
       if (ulm) {
         if (stack[stack.length - 1] !== 'ul') { closeLists(); out.push('<ul>'); stack.push('ul'); }
         out.push(`<li>${ulm[1]}</li>`);
         i++; continue;
       }
-
-      // 有序列表
       const olm = line.match(/^\s*\d+\.\s+(.+)$/);
       if (olm) {
         if (stack[stack.length - 1] !== 'ol') { closeLists(); out.push('<ol>'); stack.push('ol'); }
         out.push(`<li>${olm[1]}</li>`);
         i++; continue;
       }
-
-      // 段落
       closeLists();
       out.push(`<p>${line}</p>`);
       i++;
     }
     closeLists();
     return out.join('\n');
+  }
+
+  // ============ 文件内容预览 ============
+  function renderCsv(container, content, sep) {
+    const lines = content.split(/\r?\n/).filter(l => l.length);
+    if (!lines.length) { container.append(el('div', { class: 'empty' }, '空文件')); return; }
+    const parseLine = (line) => {
+      const cells = [];
+      let cur = '', inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        const c = line[i];
+        if (inQ) {
+          if (c === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else inQ = false; }
+          else cur += c;
+        } else {
+          if (c === '"') inQ = true;
+          else if (c === sep) { cells.push(cur); cur = ''; }
+          else cur += c;
+        }
+      }
+      cells.push(cur);
+      return cells;
+    };
+    const header = parseLine(lines[0]);
+    const wrap = el('div', { class: 'data-table-wrap' });
+    const table = el('table');
+    const thead = el('thead');
+    const tr = el('tr');
+    for (const h of header) tr.append(el('th', {}, h));
+    thead.append(tr); table.append(thead);
+    const tbody = el('tbody');
+    for (let i = 1; i < lines.length; i++) {
+      const tr = el('tr');
+      for (const c of parseLine(lines[i])) tr.append(el('td', {}, c));
+      tbody.append(tr);
+    }
+    table.append(tbody);
+    wrap.append(table);
+    container.append(wrap);
+  }
+
+  function renderPreview(container, item, rawB64, textContent) {
+    const name = item.name.toLowerCase();
+    const ext = name.split('.').pop();
+    const isImg = looksLikeImage(item.name);
+    const isText = looksLikeText(item.name);
+
+    if (isImg) {
+      const mime = ext === 'jpg' ? 'jpeg' : (ext === 'svg' ? 'svg+xml' : ext);
+      container.append(
+        el('div', { class: 'img-preview' },
+          el('img', { src: `data:image/${mime};base64,${rawB64}`, alt: item.name })
+        )
+      );
+      return;
+    }
+
+    if (!isText) {
+      container.append(el('div', { class: 'empty' },
+        '二进制文件，无法预览。',
+        el('br'),
+        '可以下载，或通过 Releases 附件管理二进制资源。'
+      ));
+      return;
+    }
+
+    if (!rawB64 && item.size && item.size > 0) {
+      container.append(el('div', { class: 'empty' },
+        '文件过大或无法读取（可能超出 API 返回大小限制）。',
+        el('br'),
+        '建议下载后查看。'
+      ));
+      return;
+    }
+
+    if (ext === 'md' || ext === 'markdown') {
+      const box = el('div', { class: 'readme-box', style: 'margin-top:0;' });
+      const baseDir = item.path.split('/').slice(0, -1).join('/');
+      try { box.innerHTML = renderMarkdown(textContent, baseDir); }
+      catch (_) { box.textContent = textContent; }
+      container.append(box);
+      return;
+    }
+
+    if (ext === 'json') {
+      let pretty = textContent;
+      try { pretty = JSON.stringify(JSON.parse(textContent), null, 2); } catch (_) {}
+      container.append(el('pre', { class: 'code-preview' }, el('code', {}, pretty)));
+      return;
+    }
+
+    if (ext === 'csv' || ext === 'tsv') {
+      renderCsv(container, textContent, ext === 'tsv' ? '\t' : ',');
+      return;
+    }
+
+    // 其他代码 / 纯文本
+    container.append(el('pre', { class: 'code-preview' }, el('code', {}, textContent)));
+  }
+
+  // ★ 点击文件名默认预览；文本文件在预览面板 header 提供"编辑"
+  async function previewFile(item) {
+    const isImg = looksLikeImage(item.name);
+    const isText = looksLikeText(item.name);
+
+    let rawB64 = '';
+    let textContent = '';
+    let sha = '';
+
+    try {
+      const data = await api(contentsUrl(item.path));
+      sha = data.sha;
+      rawB64 = (data.content || '').replace(/\s/g, '');
+      if (isText && !isImg) textContent = b64Decode(rawB64);
+    } catch (e) {
+      return toast(e.message);
+    }
+
+    let editing = false;
+
+    const m = showModal({
+      title: item.name,
+      wide: true,
+      build: (body) => { renderPreview(body, item, rawB64, textContent); },
+      headerButtons: isText ? [
+        { label: '编辑', class: '', onClick: () => enterEdit() }
+      ] : []
+    });
+
+    function enterEdit() {
+      if (editing) return;
+      editing = true;
+      m.body.innerHTML = '';
+      const ta = el('textarea', { style: 'min-height:60vh;' });
+      ta.value = textContent;
+      m.body.append(ta);
+      m.setHeaderButtons([
+        { label: '取消', class: '', onClick: () => exitEdit() },
+        { label: '保存', class: 'primary', onClick: async () => {
+            try {
+              await updateFile(item.path, ta.value, sha, `edit: ${item.path}`);
+              m.close();
+              toast('已保存');
+              await loadContents(state.path);
+            } catch (e) { toast(e.message); }
+        } }
+      ]);
+    }
+
+    function exitEdit() {
+      if (!editing) return;
+      editing = false;
+      m.body.innerHTML = '';
+      renderPreview(m.body, item, rawB64, textContent);
+      m.setHeaderButtons([
+        { label: '编辑', class: '', onClick: () => enterEdit() }
+      ]);
+    }
   }
 
   // ============ 渲染 ============
@@ -489,17 +614,24 @@
     ));
 
     const list = el('div', { class: 'list' });
-    const items = [...state.items].sort((a,b) => { if (a.type !== b.type) return a.type === 'dir' ? -1 : 1; return a.name.localeCompare(b.name); });
+    const items = [...state.items].sort((a, b) => {
+      if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
     if (!items.length) list.append(el('div', { class: 'empty' }, state.repo && state.repo.empty ? '空仓库：还没有任何文件，点击「＋ 新建文件」开始' : '空目录'));
+
     for (const item of items) {
       const isDir = item.type === 'dir';
       const row = el('div', { class: 'item' },
         el('span', { class: 'icon' }, isDir ? '📁' : '📄'),
-        el('span', { class: 'name', onclick: () => (isDir ? loadContents(item.path) : openEditor(item)) }, item.name),
+        el('span', {
+          class: 'name',
+          onclick: () => (isDir ? loadContents(item.path) : previewFile(item))
+        }, item.name),
         el('span', { class: 'meta' }, isDir ? '' : formatSize(item.size))
       );
       const actions = el('div', { class: 'actions' });
-      if (!isDir) actions.append(el('button', { onclick: () => openEditor(item) }, '编辑'));
+      if (!isDir) actions.append(el('button', { onclick: () => previewFile(item) }, '查看'));
       actions.append(el('button', { onclick: () => showRenameDialog(item) }, '重命名'), el('button', { class: 'danger', onclick: () => deleteItem(item) }, '删除'));
       row.append(actions); list.append(row);
     }
@@ -510,9 +642,7 @@
   // ============ README 自动加载 ============
   async function loadReadme() {
     if (!state.repo) return;
-    const readmeItem = state.items.find(it =>
-      it.type === 'file' && /^readme\.(md|markdown)$/i.test(it.name)
-    );
+    const readmeItem = state.items.find(it => it.type === 'file' && /^readme\.(md|markdown)$/i.test(it.name));
     if (!readmeItem) return;
 
     const placeholder = el('div', { class: 'readme-box readme-loading' }, '正在加载 README…');
@@ -522,15 +652,12 @@
       const data = await api(contentsUrl(readmeItem.path));
       const content = b64Decode(data.content || '');
       placeholder.classList.remove('readme-loading');
-      try {
-        placeholder.innerHTML = renderMarkdown(content, state.path);
-      } catch (err) {
+      try { placeholder.innerHTML = renderMarkdown(content, state.path); }
+      catch (err) {
         placeholder.textContent = 'README 渲染失败';
         placeholder.classList.add('readme-loading');
       }
-    } catch (e) {
-      placeholder.remove();
-    }
+    } catch (e) { placeholder.remove(); }
   }
 
   // ============ 登录/仓库 ============
@@ -605,7 +732,7 @@
       const data = await api(contentsUrl(path));
       const items = Array.isArray(data) ? data : [data];
       state.items = items; state.path = path; renderFileList();
-      loadReadme();   // ← 文件列表渲染后自动加载 README
+      loadReadme();
     } catch (e) {
       state.path = ''; state.items = [];
       let msg = e.message;
@@ -645,25 +772,6 @@
   function showUploadDialog() {
     const input = el('input', { type: 'file' }); const nameInput = el('input', { type: 'text', placeholder: '留空则使用原文件名' });
     showModal({ title: '上传文件', build: (body) => body.append(el('label', {}, '选择文件'), input, el('label', {}, '目标路径（相对当前目录）'), nameInput, el('div', { class: 'hint' }, '仅支持文本文件（txt/md/json/xml/代码等）。', el('br'), '二进制文件请到 Releases 里作为附件上传（Gitee Contents API 只接受文本内容）。')), buttons: [{ label: '取消', onClick: (close) => close() }, { label: '上传', class: 'primary', onClick: async (close) => { const f = input.files[0]; if (!f) return toast('请选择文件'); if (!looksLikeText(f.name)) return toast('二进制文件请通过 Releases 附件上传'); const rel = nameInput.value.trim() || f.name; const full = state.path ? state.path + '/' + rel : rel; try { const text = await f.text(); await createFile(full, text, `upload: ${full}`); close(); toast('已上传'); await loadContents(state.path); } catch (e) { toast(e.message); } } }] });
-  }
-
-  async function openEditor(item) {
-    try {
-      const data = await api(contentsUrl(item.path));
-      const content = b64Decode(data.content || '');
-      const sha = data.sha;
-      showModal({
-        title: item.name, wide: true,
-        build: (body) => { const ta = el('textarea', {}); ta.value = content; body.append(ta); },
-        headerButtons: [
-          { label: '保存', class: 'primary', onClick: async (close) => {
-              const ta = document.querySelector('.modal .body textarea');
-              try { await updateFile(item.path, ta.value, sha, `edit: ${item.path}`); close(); toast('已保存'); await loadContents(state.path); }
-              catch (e) { toast(e.message); }
-          } }
-        ]
-      });
-    } catch (e) { toast(e.message); }
   }
 
   function showRenameDialog(item) {
