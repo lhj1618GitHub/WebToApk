@@ -84,8 +84,17 @@
   .attach-item:last-child { border-bottom: none; }
   .attach-item .aname { flex: 1; word-break: break-all; font-size: 13px; }
   .attach-item .asize { font-size: 12px; color: var(--meta); white-space: nowrap; }
+  .up-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .up-row input[type="file"] { flex: 0 0 auto; max-width: 260px; font-size: 12px; }
   .theme-select { padding: 4px 8px; font-size: 13px; width: auto; }
   .hint { font-size: 12px; color: var(--meta); margin-top: 6px; line-height: 1.5; }
+
+  /* 下载确认面板 */
+  .dl-file { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; background: var(--panel); }
+  .dl-file .dl-name { font-size: 14px; font-weight: 600; word-break: break-all; margin-bottom: 8px; }
+  .dl-file .dl-row { display: flex; gap: 10px; font-size: 12px; line-height: 1.9; color: var(--meta); }
+  .dl-file .dl-row .k { flex: 0 0 40px; }
+  .dl-file .dl-row .v { flex: 1; color: var(--fg); word-break: break-all; }
 
   @media (max-width: 620px) {
     header { padding: 10px 10px; gap: 6px; }
@@ -199,6 +208,82 @@
 
   function b64Encode(str) { const bytes = new TextEncoder().encode(str); let bin = ''; for (const b of bytes) bin += String.fromCharCode(b); return btoa(bin); }
   function b64Decode(str) { const bin = atob(str.replace(/\s/g, '')); const bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); return new TextDecoder().decode(bytes); }
+  function b64ToBytes(str) { const bin = atob((str || '').replace(/\s/g, '')); const bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); return bytes; }
+
+  function mimeOf(name) {
+    const ext = (name.split('.').pop() || '').toLowerCase();
+    const map = {
+      png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml',
+      webp: 'image/webp', bmp: 'image/bmp', ico: 'image/x-icon', pdf: 'application/pdf', zip: 'application/zip',
+      json: 'application/json', md: 'text/markdown', markdown: 'text/markdown', txt: 'text/plain',
+      csv: 'text/csv', tsv: 'text/tab-separated-values', html: 'text/html', htm: 'text/html',
+      css: 'text/css', js: 'text/javascript', xml: 'application/xml', yml: 'text/yaml', yaml: 'text/yaml'
+    };
+    return map[ext] || 'application/octet-stream';
+  }
+
+  function saveBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = el('a', { href: url, download: filename });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  // 大文件 contents 接口不返回 content，退回 raw 地址
+  async function fetchRawBlob(path) {
+    const { owner, name, default_branch } = state.repo;
+    const res = await api(tq(`https://gitee.com/${owner}/${name}/raw/${encodeURIComponent(default_branch || 'master')}/${encPath(path)}`));
+    return res.blob();
+  }
+
+  function typeLabelOf(name) {
+    const n = String(name || '');
+    if (!n.includes('.')) return '未知类型';
+    return n.split('.').pop().toUpperCase() + ' 文件';
+  }
+
+  // 统一的下载确认面板
+  function showDownloadConfirm({ name, rows = [], hint = '文件将保存到浏览器默认下载位置。', onConfirm }) {
+    showModal({
+      title: '确认下载',
+      build: (body) => {
+        const box = el('div', { class: 'dl-file' }, el('div', { class: 'dl-name' }, name));
+        for (const r of rows) {
+          box.append(el('div', { class: 'dl-row' }, el('span', { class: 'k' }, r.k), el('span', { class: 'v' }, r.v)));
+        }
+        body.append(box, el('div', { class: 'hint' }, hint));
+      },
+      buttons: [
+        { label: '取消', onClick: (close) => close() },
+        { label: '确认下载', class: 'primary', onClick: (close) => { close(); onConfirm(); } }
+      ]
+    });
+  }
+
+  function confirmDownload(item, preB64) {
+    const size = item.size != null ? item.size : (preB64 ? b64ToBytes(preB64).length : null);
+    showDownloadConfirm({
+      name: item.name,
+      rows: [
+        { k: '路径', v: item.path || item.name },
+        { k: '大小', v: size != null ? formatSize(size) : '未知' },
+        { k: '类型', v: typeLabelOf(item.name) }
+      ],
+      onConfirm: () => downloadFile(item, preB64)
+    });
+  }
+
+  async function downloadFile(item, preB64) {
+    try {
+      toast('正在准备下载…');
+      let b64 = preB64;
+      if (b64 == null) b64 = (await api(contentsUrl(item.path))).content || '';
+      b64 = (b64 || '').replace(/\s/g, '');
+      const blob = b64 ? new Blob([b64ToBytes(b64)], { type: mimeOf(item.name) }) : await fetchRawBlob(item.path);
+      saveBlob(blob, item.name);
+      toast('已开始下载');
+    } catch (e) { toast('下载失败：' + e.message); }
+  }
 
   function encPath(p) { return p.split('/').map(encodeURIComponent).join('/'); }
   function tq(path) { const sep = path.includes('?') ? '&' : '?'; return `${path}${sep}access_token=${encodeURIComponent(state.token)}`; }
@@ -208,7 +293,6 @@
     const sep = url.includes('?') ? '&' : '?';
     return `${url}${sep}_t=${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   }
-
   async function api(path, options = {}) {
     const baseUrl = path.startsWith('http') ? path : API + path;
     const method = (options.method || 'GET').toUpperCase();
@@ -516,10 +600,12 @@
     } catch (e) { return toast(e.message); }
 
     let editing = false;
+    const dlButton = { label: '下载', class: '', title: '下载文件', onClick: () => confirmDownload(item, rawB64 || null) };
+    const editButton = { label: '编辑', class: '', title: '编辑文件', onClick: () => enterEdit() };
     const m = showModal({
       title: item.name, wide: true,
       build: (body) => { renderPreview(body, item, rawB64, textContent); },
-      headerButtons: isText ? [{ label: '编辑', class: '', onClick: () => enterEdit() }] : []
+      headerButtons: (isText && !isImg) ? [editButton, dlButton] : [dlButton]
     });
 
     function enterEdit() {
@@ -545,10 +631,9 @@
       editing = false;
       m.body.innerHTML = '';
       renderPreview(m.body, item, rawB64, textContent);
-      m.setHeaderButtons([{ label: '编辑', class: '', onClick: () => enterEdit() }]);
+      m.setHeaderButtons([editButton, dlButton]);
     }
   }
-
   // ============ 仓库管理 API ============
   async function createRepo(name, description, isPrivate) {
     await api(tq('/user/repos'), {
@@ -734,7 +819,8 @@
         el('span', { class: 'meta' }, isDir ? '' : formatSize(item.size))
       );
       const actions = el('div', { class: 'actions' });
-      // ★ 移除了“查看”按钮，仅保留重命名和删除
+      // ★ 移除了“查看”按钮，仅保留下载、重命名和删除
+      if (!isDir) actions.append(el('button', { class: 'ghost', title: '下载文件', onclick: () => confirmDownload(item) }, '下载'));
       actions.append(
         el('button', { class: 'ghost', title: '重命名 / 移动', onclick: () => showRenameDialog(item) }, '改名'),
         el('button', { class: 'ghost danger', title: '删除', onclick: () => deleteItem(item) }, '删除')
@@ -888,7 +974,6 @@
 
   async function renameFile(oldPath, newPath) { const data = await api(contentsUrl(oldPath)); const content = b64Decode(data.content || ''); await createFile(newPath, content, `rename: ${oldPath} -> ${newPath}`); await deleteFile(oldPath, data.sha, `rename: ${oldPath} -> ${newPath}`); }
   async function renameDir(oldPath, newPath) { const files = await collectFiles(oldPath); if (!files.length) throw new Error('目录为空，无需移动'); for (const f of files) { const rel = f.path.startsWith(oldPath + '/') ? f.path.slice(oldPath.length + 1) : f.name; const target = newPath + '/' + rel; const data = await api(contentsUrl(f.path)); const content = b64Decode(data.content || ''); await createFile(target, content, `move: ${f.path} -> ${target}`); await deleteFile(f.path, data.sha, `move: ${f.path} -> ${target}`); } }
-
   // ============ Releases ============
   function renderReleaseList(body, releases, onChange) {
     if (!releases.length) {
@@ -1014,17 +1099,31 @@
     });
   }
 
+  function openExternalUrl(url) {
+    const a = el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' });
+    document.body.append(a); a.click(); a.remove();
+  }
+
+  async function fetchAttachFiles(rel) {
+    const { owner, name } = state.repo;
+    const files = await api(tq(`/repos/${owner}/${name}/releases/${rel.id}/attach_files`));
+    return Array.isArray(files) ? files : [];
+  }
+
   async function showAttachments(rel) {
     const { owner, name } = state.repo;
-    let release;
-    try { release = await api(tq(`/repos/${owner}/${name}/releases/${rel.id}`)); } catch (e) { return toast(e.message); }
-    const assets = release.assets || [];
+    let release = null, uploads = [], listErr = '';
+    try { release = await api(tq(`/repos/${owner}/${name}/releases/${rel.id}`)); } catch (_) { /* 详情失败不影响附件列表 */ }
+    // Gitee 的 assets 只包含自动生成的源码包，没有 id，不能走 API 下载
+    const sources = ((release && release.assets) || rel.assets || []).filter(a => a.browser_download_url);
+    try { uploads = await fetchAttachFiles(rel); } catch (e) { listErr = e.message; }
+
     showModal({
       title: '附件 · ' + rel.tag_name, wide: true,
       build: (body, close) => {
         const fileInput = el('input', { type: 'file' });
         const uploadBtn = el('button', {
-          class: 'primary', style: 'margin-top:8px;',
+          class: 'primary',
           onclick: async () => {
             const f = fileInput.files[0];
             if (!f) return toast('请选择文件');
@@ -1035,39 +1134,96 @@
             } catch (e) { toast(e.message); }
           }
         }, '上传');
-        body.append(el('label', {}, '上传新附件'), fileInput, uploadBtn, el('label', { style: 'margin-top:20px;' }, '附件列表'));
-        if (!assets.length) { body.append(el('div', { class: 'empty' }, '没有附件')); return; }
+        body.append(
+          el('label', {}, '上传新附件'),
+          el('div', { class: 'up-row' }, fileInput, uploadBtn),
+          el('div', { class: 'hint' }, '单个附件不超过 100 MB。')
+        );
+
+        body.append(el('label', { style: 'margin-top:18px;' }, '已上传的附件'));
+        if (listErr) body.append(el('div', { class: 'empty' }, '附件列表读取失败：' + listErr));
+        else if (!uploads.length) body.append(el('div', { class: 'empty' }, '还没有上传附件'));
+
         const listEl = el('div', {});
-        for (const a of assets) listEl.append(el('div', { class: 'attach-item' },
+        for (const a of uploads) listEl.append(el('div', { class: 'attach-item' },
           el('span', { class: 'aname' }, a.name),
           el('span', { class: 'asize' }, formatSize(a.size)),
-          el('button', { class: 'ghost', title: '下载附件', onclick: () => downloadAttachment(rel, a) }, '下载'),
+          el('button', { class: 'ghost', title: '下载附件', onclick: () => confirmAttachment(rel, a) }, '下载'),
           el('button', {
             class: 'ghost danger',
             title: '删除附件',
             onclick: async () => {
               if (!confirm('删除附件 ' + a.name + '？')) return;
-              try { await api(tq(`/repos/${owner}/${name}/releases/${rel.id}/attach_files/${a.id}`), { method: 'DELETE' }); toast('已删除'); close(); await showAttachments(rel); }
-              catch (e) { toast(e.message); }
+              try {
+                await api(tq(`/repos/${owner}/${name}/releases/${rel.id}/attach_files/${a.id}`), { method: 'DELETE' });
+                toast('已删除'); close(); await showAttachments(rel);
+              } catch (e) { toast(e.message); }
             }
           }, '删除')
         ));
         body.append(listEl);
+
+        if (sources.length) {
+          body.append(el('label', { style: 'margin-top:18px;' }, '源码包（Gitee 自动生成）'));
+          const srcEl = el('div', {});
+          for (const s of sources) srcEl.append(el('div', { class: 'attach-item' },
+            el('span', { class: 'aname' }, s.name),
+            el('span', { class: 'asize' }, ''),
+            el('button', { class: 'ghost', title: '下载源码包', onclick: () => confirmSourceArchive(s) }, '下载')
+          ));
+          body.append(srcEl);
+        }
       }
+    });
+  }
+
+  function confirmAttachment(rel, asset) {
+    showDownloadConfirm({
+      name: asset.name || '附件',
+      rows: [
+        { k: '版本', v: rel.tag_name || '' },
+        { k: '大小', v: asset.size != null ? formatSize(asset.size) : '未知' },
+        { k: '类型', v: typeLabelOf(asset.name) }
+      ],
+      hint: '确认后通过 Gitee 附件接口下载，接口不可用时会在新标签打开下载链接。',
+      onConfirm: () => downloadAttachment(rel, asset)
+    });
+  }
+
+  function confirmSourceArchive(asset) {
+    showDownloadConfirm({
+      name: asset.name,
+      rows: [
+        { k: '类型', v: '源码包' },
+        { k: '说明', v: 'Gitee 自动生成，不可删除' }
+      ],
+      hint: '确认后将在新标签打开 Gitee 下载地址。',
+      onConfirm: () => downloadSourceArchive(asset)
     });
   }
 
   async function downloadAttachment(rel, asset) {
     const { owner, name } = state.repo;
     try {
+      if (asset.id == null) throw new Error('附件缺少 id');
       const res = await api(tq(`/repos/${owner}/${name}/releases/${rel.id}/attach_files/${asset.id}/download`));
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a'); a.href = url; a.download = asset.name;
-      document.body.append(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      saveBlob(await res.blob(), asset.name || 'attachment');
       toast('已开始下载');
-    } catch (e) { toast(e.message); }
+    } catch (e) {
+      // 接口不可用（跨域重定向 / 权限）时退回附件直链
+      if (asset.browser_download_url) {
+        openExternalUrl(tq(asset.browser_download_url));
+        toast('已在新标签打开下载链接');
+        return;
+      }
+      toast('下载失败：' + e.message);
+    }
+  }
+
+  function downloadSourceArchive(asset) {
+    if (!asset.browser_download_url) return toast('该文件没有下载地址');
+    openExternalUrl(tq(asset.browser_download_url));
+    toast('已在新标签打开下载链接');
   }
 
   // ============ 启动 ============
