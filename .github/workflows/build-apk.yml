@@ -18,7 +18,7 @@ on:
       package_name:
         description: '应用包名（applicationId）'
         required: true
-        default: 'com.example.webapp'
+        default: 'com.app.webapp'
       version_name:
         description: 'versionName'
         required: true
