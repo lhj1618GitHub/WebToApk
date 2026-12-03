@@ -89,8 +89,8 @@
   .theme-select { padding: 4px 8px; font-size: 13px; width: auto; }
   .hint { font-size: 12px; color: var(--meta); margin-top: 6px; line-height: 1.5; }
 
-  /* 下载确认面板 */
-  .dl-file { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; background: var(--panel); }
+
+  /* 下载确认面板 */  .dl-file { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; background: var(--panel); }
   .dl-file .dl-name { font-size: 14px; font-weight: 600; word-break: break-all; margin-bottom: 8px; }
   .dl-file .dl-row { display: flex; gap: 10px; font-size: 12px; line-height: 1.9; color: var(--meta); }
   .dl-file .dl-row .k { flex: 0 0 40px; }
@@ -329,9 +329,29 @@
   }
 
   function setHeaderMode(mode) {
+    if (mode === 'repo') updateBackButton();
+    else { const b = $('#btnBack'); b.textContent = '← 列表'; b.title = '返回仓库列表'; }
     $('#btnBack').style.display = mode === 'repo' ? '' : 'none';
     $('#btnReleases').style.display = mode === 'repo' ? '' : 'none';
     $('#btnLogout').style.display = mode === 'repoList' ? '' : 'none';
+  }
+
+  // 从搜索结果进入的仓库：返回按钮指向搜索结果面板
+  function fromSearchRepo() {
+    const o = state.repoOrigin;
+    return !!(o && o.keyword && state.repo && o.fullName === state.repo.full_name);
+  }
+
+  function updateBackButton() {
+    const back = $('#btnBack');
+    if (!back) return;
+    if (fromSearchRepo()) {
+      back.textContent = '← 返回搜索';
+      back.title = '返回搜索结果（关键词：' + state.repoOrigin.keyword + '）';
+    } else {
+      back.textContent = '← 列表';
+      back.title = '返回仓库列表';
+    }
   }
 
   // ============ 主题 ============
@@ -598,11 +618,12 @@
 
     let editing = false;
     const dlButton = { label: '下载', class: '', title: '下载文件', onClick: () => confirmDownload(item, rawB64 || null) };
+    const canEdit = !state.repo || state.repo.writable !== false;
     const editButton = { label: '编辑', class: '', title: '编辑文件', onClick: () => enterEdit() };
     const m = showModal({
       title: item.name, wide: true,
       build: (body) => { renderPreview(body, item, rawB64, textContent); },
-      headerButtons: (isText && !isImg) ? [editButton, dlButton] : [dlButton]
+      headerButtons: (isText && !isImg && canEdit) ? [editButton, dlButton] : [dlButton]
     });
 
     function enterEdit() {
@@ -760,11 +781,13 @@
 
   function renderRepoList() {
     setHeaderMode('repoList');
+    if (!state.repo) state.repoOrigin = null;
     const m = $('#main'); m.innerHTML = '';
 
-    // 工具栏：新建仓库
+    // 工具栏：新建仓库 / 搜索公开仓库
     m.append(el('div', { class: 'toolbar' },
-      el('button', { class: 'primary', title: '新建仓库', onclick: showCreateRepoDialog }, '＋ 新建')
+      el('button', { class: 'primary', title: '新建仓库', onclick: showCreateRepoDialog }, '＋ 新建'),
+      el('button', { title: '搜索 Gitee 公开仓库', onclick: () => showRepoSearch() }, '🔍 搜索')
     ));
 
     const list = el('div', { class: 'list' });
@@ -796,10 +819,12 @@
     for (const part of parts) { acc = acc ? acc + '/' + part : part; const t = acc; bc.append(' / ', el('a', { onclick: () => loadContents(t) }, part)); }
     m.append(bc);
 
+    const writable = !state.repo || state.repo.writable !== false;
     m.append(el('div', { class: 'toolbar' },
-      el('button', { class: 'primary', title: '新建文件', onclick: showNewFileDialog }, '＋ 新建'),
-      el('button', { title: '上传文本文件', onclick: showUploadDialog }, '⬆ 上传'),
-      state.path ? el('button', { title: '返回上一级', onclick: goUp }, '⬅ 上级') : null
+      writable ? el('button', { class: 'primary', title: '新建文件', onclick: showNewFileDialog }, '＋ 新建') : null,
+      writable ? el('button', { title: '上传文本文件', onclick: showUploadDialog }, '⬆ 上传') : null,
+      state.path ? el('button', { title: '返回上一级', onclick: goUp }, '⬅ 上级') : null,
+      writable ? null : el('span', { class: 'hint', style: 'margin:0; align-self:center;' }, '只读：无该仓库写权限，仅可查看与下载')
     ));
 
     const list = el('div', { class: 'list' });
@@ -819,7 +844,7 @@
       const actions = el('div', { class: 'actions' });
       // ★ 移除了“查看”按钮，仅保留下载、重命名和删除
       if (!isDir) actions.append(el('button', { class: 'ghost', title: '下载文件', onclick: () => confirmDownload(item) }, '下载'));
-      actions.append(
+      if (writable) actions.append(
         el('button', { class: 'ghost', title: '重命名 / 移动', onclick: () => showRenameDialog(item) }, '改名'),
         el('button', { class: 'ghost danger', title: '删除', onclick: () => deleteItem(item) }, '删除')
       );
@@ -893,13 +918,16 @@
     const owner = parts[0], name = parts[1];
     let defaultBranch = repo.default_branch || 'master';
     let empty = false;
+    // 默认按「是否属于当前账号的仓库」判断可写，再用接口返回的 permission.push 校正
+    let writable = (state.repos || []).some(r => r && r.full_name === repo.full_name);
     setMainLoading('打开仓库…');
     try {
       const detail = await api(tq(`/repos/${owner}/${name}`));
       defaultBranch = detail.default_branch || defaultBranch;
       empty = !!detail.empty;
+      if (detail.permission && typeof detail.permission.push === 'boolean') writable = detail.permission.push;
     } catch (_) { /* 忽略 */ }
-    state.repo = { owner, name, full_name: repo.full_name, default_branch: defaultBranch, empty };
+    state.repo = { owner, name, full_name: repo.full_name, default_branch: defaultBranch, empty, writable };
     state.path = '';
     if (empty) {
       state.items = [];
@@ -1297,12 +1325,179 @@
     toast('已在新标签打开下载链接');
   }
 
+  // ============ 公开仓库搜索（so.gitee.com 搜索服务）============
+  const SO_WIDGET = 'wong1slagnlmzwvsu5ya';
+  const SO_HOSTS = ['https://so.gitee.com/v1', 'https://api.indexea.com/v1'];
+
+  async function soSearch(kw, from, size) {
+    const qs = `q=${encodeURIComponent(kw)}&from=${from}&size=${size}`;
+    const errs = [];
+    for (const host of SO_HOSTS) {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
+      try {
+        const res = await fetch(`${host}/search/widget/${SO_WIDGET}?${qs}`,
+          { cache: 'no-store', credentials: 'omit', signal: ctrl ? ctrl.signal : undefined });
+        if (timer) clearTimeout(timer);
+        if (!res.ok) { errs.push(host.replace('https://', '') + ' HTTP ' + res.status); continue; }
+        const data = await res.json();
+        const hits = (data && data.hits && data.hits.hits) || [];
+        const t = (data && data.hits && data.hits.total) || {};
+        const total = t.value || 0;
+        return { hits, total, gte: t.relation === 'gte', host: host.replace('https://', '') };
+      } catch (e) {
+        if (timer) clearTimeout(timer);
+        errs.push(host.replace('https://', '') + ' ' + (e.name === 'AbortError' ? '超时' : e.message));
+      }
+    }
+    throw new Error(errs.join('；') || '搜索服务不可用');
+  }
+
+  function repoFullNameOf(url, title) {
+    const fromUrl = String(url || '').replace(/^https?:\/\/[^/]+\//, '').split(/[?#]/)[0].replace(/\/+$/, '');
+    const seg = fromUrl.split('/').filter(Boolean);
+    if (seg.length >= 2 && /^[^\s]+$/.test(seg[0])) return seg[0] + '/' + seg[1];
+    if (/^[\w.-]+\/[\w.-]+$/.test(String(title || ''))) return title;
+    return '';
+  }
+
+  function soRow(hit, onOpen) {
+    const f = (hit && hit.fields) || {};
+    const one = (k) => (Array.isArray(f[k]) ? f[k][0] : f[k]);
+    const title = one('title') || one('path') || '';
+    const url = one('url') || ('https://gitee.com/' + title);
+    const desc = one('description') || '暂无仓库说明';
+    const langs = Array.isArray(f.langs) ? f.langs.slice(0, 2).join(' / ') : '';
+    const meta = [];
+    if (langs) meta.push(langs);
+    if (one('count.star') != null) meta.push('★ ' + Number(one('count.star')).toLocaleString());
+    if (one('count.fork') != null) meta.push('⑂ ' + Number(one('count.fork')).toLocaleString());
+    if (one('last_push_at')) meta.push('更新 ' + String(one('last_push_at')).slice(0, 10));
+    if (one('license')) meta.push(one('license'));
+    const full = repoFullNameOf(url, title);
+    const open = () => {
+      if (!full) return toast('无法解析仓库地址');
+      onOpen(full);
+    };
+    return el('div', { class: 'item', style: 'align-items:flex-start;' },
+      el('span', { class: 'icon' }, '📦'),
+      el('div', { style: 'flex:1; min-width:0;' },
+        el('div', { class: 'name', style: 'cursor:pointer; width:fit-content;', title: '在应用内查看该仓库', onclick: open }, title),
+        el('div', { style: 'font-size:12px; color:var(--meta); margin-top:5px; line-height:1.6; word-break:break-word;' }, desc),
+        el('div', { style: 'font-size:12px; color:var(--meta); margin-top:5px;' }, meta.join(' · '))
+      ),
+      el('button', { class: 'ghost', title: '在应用内查看该仓库', onclick: open }, '查看')
+    );
+  }
+
+  // 在应用内以「自己的仓库」同样的界面打开公开仓库
+  async function openRepoInApp(fullName, keyword) {
+    const parts = String(fullName || '').split('/');
+    if (parts.length < 2 || !parts[0] || !parts[1]) return toast('仓库地址无效：' + fullName);
+    const owner = parts[0], name = parts[1];
+    setMainLoading('正在打开 ' + owner + '/' + name + ' …');
+    state.repo = null; state.path = ''; state.items = [];
+    state.repoOrigin = keyword ? { fullName: owner + '/' + name, keyword: String(keyword) } : null;
+    try { await enterRepo({ full_name: owner + '/' + name }); }
+    catch (e) { toast('打开失败：' + e.message); renderRepoList(); }
+  }
+
+  // 面板一：搜索框
+  function showRepoSearch(keyword) {
+    const kw0 = typeof keyword === 'string' ? keyword : '';
+    const input = el('input', { type: 'text', value: kw0, placeholder: '仓库名、说明或关键词，如 spring、后台管理', autocomplete: 'off', style: 'flex:1; min-width:0;' });
+    const go = () => {
+      const kw = input.value.trim();
+      if (!kw) return toast('请输入搜索关键词');
+      closeModal();
+      showRepoResults(kw);
+    };
+    let closeModal = () => {};
+    const m = showModal({
+      title: '搜索公开仓库',
+      wide: true,
+      build: (body) => body.append(
+        el('div', { class: 'up-row' }, input, el('button', { class: 'primary', onclick: go }, '搜索')),
+        el('div', { class: 'hint' }, '检索 Gitee 全部公开仓库，匹配仓库名与仓库说明；结果在独立面板中展示，可随时返回这里。')
+      )
+    });
+    closeModal = m.close;
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+    setTimeout(() => input.focus(), 50);
+  }
+
+  // 面板二：搜索结果
+  function showRepoResults(kw) {
+    let closeSelf = () => {};
+    const listEl = el('div', { class: 'list', style: 'margin-top:2px;' });
+    const statusEl = el('div', { class: 'hint', style: 'margin:0 0 10px;' }, `正在搜索「${kw}」…`);
+    const moreBox = el('div', { style: 'text-align:center; margin-top:12px;' });
+    let from = 0, total = 0, loading = false, count = 0;
+    const SIZE = 20;
+
+    async function load(more) {
+      if (loading) return;
+      loading = true;
+      if (!more) { listEl.innerHTML = ''; moreBox.innerHTML = ''; statusEl.textContent = `正在搜索「${kw}」…`; count = 0; from = 0; }
+      try {
+        const { hits, total: t, gte, host } = await soSearch(kw, from, SIZE);
+        total = t;
+        if (!more) listEl.innerHTML = '';
+        if (!hits.length && count === 0) {
+          statusEl.textContent = '';
+          listEl.append(el('div', { class: 'empty', style: 'padding:30px 10px;' },
+            '没有找到匹配的公开仓库', el('br'),
+            el('span', { style: 'font-size:12px;' }, '换个关键词，或到 Gitee 网页搜索确认'),
+            el('div', { style: 'margin-top:14px;' },
+              el('button', { class: 'primary', onclick: () => openExternalUrl('https://so.gitee.com/?q=' + encodeURIComponent(kw)) }, '用 so.gitee.com 搜索')
+            )
+          ));
+          return;
+        }
+        const openInApp = (full) => { closeSelf(); state.searchKeyword = kw; openRepoInApp(full, kw); };
+        for (const h of hits) { listEl.append(soRow(h, openInApp)); count += 1; }
+        from += hits.length;
+        statusEl.textContent = `关键词「${kw}」· ${gte ? '命中 ' + total + '+ 条' : '共 ' + total + ' 条'} · 已显示 ${count} 条`;
+        moreBox.innerHTML = '';
+        if (hits.length === SIZE && count < 500) {
+          moreBox.append(el('button', { class: 'ghost', onclick: () => load(true) }, '加载更多'));
+        }
+      } catch (e) {
+        if (count === 0) {
+          statusEl.textContent = '';
+          listEl.innerHTML = '';
+          listEl.append(el('div', { class: 'empty', style: 'padding:28px 10px;' },
+            '搜索失败：' + e.message, el('br'),
+            el('span', { style: 'font-size:12px;' }, '可直接在 so.gitee.com 网页搜索'),
+            el('div', { style: 'margin-top:14px;' },
+              el('button', { class: 'primary', onclick: () => openExternalUrl('https://so.gitee.com/?q=' + encodeURIComponent(kw)) }, '打开 so.gitee.com')
+            )
+          ));
+        } else toast(e.message);
+      } finally { loading = false; }
+    }
+
+    const m = showModal({
+      title: '搜索结果 · ' + kw,
+      wide: true,
+      headerButtons: [
+        { label: '← 返回搜索', title: '回到搜索框', onClick: (close) => { close(); showRepoSearch(kw); } }
+      ],
+      build: (body) => body.append(statusEl, listEl, moreBox)
+    });
+    closeSelf = m.close;
+    load(false);
+  }
+
   // ============ 启动 ============
   function initHeaderButtons() {
     $('#btnBack').addEventListener('click', () => {
       if (!state.repo) return;
-      state.repo = null; state.path = ''; state.items = [];
+      const origin = fromSearchRepo() ? state.repoOrigin : null;
+      state.repo = null; state.path = ''; state.items = []; state.repoOrigin = null;
+      // 先回到自己的仓库列表再叠开搜索结果，关闭面板后自然落回列表，不会停在已失效的仓库界面
       renderRepoList();
+      if (origin) showRepoResults(origin.keyword);
     });
     $('#btnReleases').addEventListener('click', () => { if (state.repo) showReleases(); else toast('请先进入一个仓库'); });
     $('#btnLogout').addEventListener('click', () => {
