@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Gitee 仓库管理 · Web 版（修正 404 与返回问题） -->
+<!-- Gitee 仓库管理 · Web 版（修正：header 布局、空仓库 404） -->
 <html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="UTF-8">
@@ -67,7 +67,7 @@
   label:first-child { margin-top: 0; }
   .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 10px 18px; border-radius: 20px; font-size: 14px; opacity: 0; transition: opacity 0.2s, bottom 0.2s; pointer-events: none; z-index: 1000; max-width: 80vw; text-align: center; }
   .toast.show { opacity: 1; bottom: 32px; }
-  .empty { text-align: center; color: var(--meta); padding: 40px 16px; font-size: 14px; }
+  .empty { text-align: center; color: var(--meta); padding: 40px 16px; font-size: 14px; line-height: 1.7; }
   .release-card { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; }
   .release-card h3 { margin: 0 0 4px; font-size: 14px; word-break: break-all; }
   .release-card .sub { font-size: 12px; color: var(--meta); margin-bottom: 8px; }
@@ -84,9 +84,12 @@
 <body>
 <header>
   <h1 id="title">Gitee 仓库管理</h1>
+  <button id="btnBack" style="display:none" title="返回仓库列表">← 仓库列表</button>
   <button id="btnReleases" style="display:none">Releases</button>
   <select id="themeSelect" class="theme-select" title="外观">
-    <option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option>
+    <option value="auto">跟随系统</option>
+    <option value="light">浅色</option>
+    <option value="dark">深色</option>
   </select>
   <button id="btnLogout" style="display:none">退出</button>
 </header>
@@ -121,9 +124,7 @@
   function b64Encode(str) { const bytes = new TextEncoder().encode(str); let bin = ''; for (const b of bytes) bin += String.fromCharCode(b); return btoa(bin); }
   function b64Decode(str) { const bin = atob(str.replace(/\s/g, '')); const bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); return new TextDecoder().decode(bytes); }
 
-  // 修正：只编码每一段，保留斜杠
   function encPath(p) { return p.split('/').map(encodeURIComponent).join('/'); }
-
   function tq(path) { const sep = path.includes('?') ? '&' : '?'; return `${path}${sep}access_token=${encodeURIComponent(state.token)}`; }
 
   async function api(path, options = {}) {
@@ -131,14 +132,17 @@
     const res = await fetch(url, options);
     if (res.status === 404) {
       const ct = res.headers.get('content-type') || '';
-      if (ct.includes('text/html')) throw new Error('Gitee 404：路径或仓库不存在，请检查后返回重试');
-      throw new Error('Gitee 404：请求的资源不存在');
+      const err = new Error(ct.includes('text/html')
+        ? 'Gitee 404：路径或仓库不存在'
+        : 'Gitee 404：请求的资源不存在');
+      err.status = 404;
+      throw err;
     }
-    if (res.status === 401) throw new Error('令牌无效或已过期');
+    if (res.status === 401) { const e = new Error('令牌无效或已过期'); e.status = 401; throw e; }
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
       try { const txt = await res.text(); try { const d = JSON.parse(txt); msg += '：' + (d.message || d.error || JSON.stringify(d)); } catch { msg += '：' + txt.slice(0,200); } } catch {}
-      throw new Error(msg);
+      const e = new Error(msg); e.status = res.status; throw e;
     }
     const ct = res.headers.get('content-type') || '';
     if (ct.includes('application/json')) return res.json();
@@ -148,8 +152,16 @@
   function contentsUrl(path, withRef = true) {
     const { owner, name, default_branch } = state.repo;
     const p = path ? '/' + encPath(path) : '';
-    const ref = withRef ? `?ref=${encodeURIComponent(default_branch)}` : '';
+    const ref = withRef ? `?ref=${encodeURIComponent(default_branch || 'master')}` : '';
     return tq(`/repos/${owner}/${name}/contents${p}${ref}`);
+  }
+
+  // header 按钮显示控制
+  function setHeaderMode(mode) {
+    // mode: 'loggedOut' | 'repoList' | 'repo'
+    $('#btnBack').style.display = mode === 'repo' ? '' : 'none';
+    $('#btnReleases').style.display = mode === 'repo' ? '' : 'none';
+    $('#btnLogout').style.display = mode === 'repoList' ? '' : 'none';
   }
 
   // 主题
@@ -182,64 +194,157 @@
   function setMainLoading(msg) { const m = $('#main'); m.innerHTML = ''; m.append(el('div', { class: 'empty' }, msg)); }
   function setMainError(content) { const m = $('#main'); m.innerHTML = ''; m.append(el('div', { class: 'empty', style: 'color:var(--danger)' }, content)); }
 
-  function renderLoggedOut() { const m = $('#main'); m.innerHTML = ''; m.append(el('div', { class: 'empty' }, el('div', { style: 'margin-bottom:12px;' }, '尚未登录'), el('button', { class: 'primary', onclick: showLoginDialog }, '登录 Gitee'))); $('#btnLogout').style.display = 'none'; $('#btnReleases').style.display = 'none'; $('#title').textContent = 'Gitee 仓库管理'; }
+  function renderLoggedOut() {
+    setHeaderMode('loggedOut');
+    const m = $('#main'); m.innerHTML = '';
+    m.append(el('div', { class: 'empty' },
+      el('div', { style: 'margin-bottom:12px;' }, '尚未登录'),
+      el('button', { class: 'primary', onclick: showLoginDialog }, '登录 Gitee')
+    ));
+    $('#title').textContent = 'Gitee 仓库管理';
+  }
 
   function renderRepoList() {
+    setHeaderMode('repoList');
     const m = $('#main'); m.innerHTML = '';
     const list = el('div', { class: 'list' });
     if (!state.repos.length) list.append(el('div', { class: 'empty' }, '没有仓库'));
-    for (const repo of state.repos) list.append(el('div', { class: 'item' }, el('span', { class: 'icon' }, '📦'), el('span', { class: 'name', onclick: () => enterRepo(repo) }, repo.full_name), el('span', { class: 'meta' }, repo.default_branch || 'master')));
-    m.append(list); $('#btnReleases').style.display = 'none'; $('#title').textContent = '仓库列表';
+    for (const repo of state.repos) list.append(el('div', { class: 'item' },
+      el('span', { class: 'icon' }, '📦'),
+      el('span', { class: 'name', onclick: () => enterRepo(repo) }, repo.full_name),
+      el('span', { class: 'meta' }, repo.default_branch || 'master')
+    ));
+    m.append(list);
+    $('#title').textContent = '仓库列表';
   }
 
   function renderFileList() {
+    setHeaderMode('repo');
     const m = $('#main'); m.innerHTML = '';
     const bc = el('div', { class: 'breadcrumb' });
     bc.append(el('a', { onclick: () => loadContents('') }, state.repo.full_name));
     const parts = state.path ? state.path.split('/') : []; let acc = '';
     for (const part of parts) { acc = acc ? acc + '/' + part : part; const t = acc; bc.append(' / ', el('a', { onclick: () => loadContents(t) }, part)); }
     m.append(bc);
-    m.append(el('div', { class: 'toolbar' }, el('button', { onclick: () => { state.repo = null; state.path = ''; renderRepoList(); } }, '← 仓库列表'), el('button', { class: 'primary', onclick: showNewFileDialog }, '＋ 新建文件'), el('button', { onclick: showUploadDialog }, '⬆ 上传文件'), state.path ? el('button', { onclick: goUp }, '⬅ 上一级') : null));
+
+    // toolbar 不再包含"仓库列表"按钮（已移到 header）
+    m.append(el('div', { class: 'toolbar' },
+      el('button', { class: 'primary', onclick: showNewFileDialog }, '＋ 新建文件'),
+      el('button', { onclick: showUploadDialog }, '⬆ 上传文件'),
+      state.path ? el('button', { onclick: goUp }, '⬅ 上一级') : null
+    ));
+
     const list = el('div', { class: 'list' });
     const items = [...state.items].sort((a,b) => { if (a.type !== b.type) return a.type === 'dir' ? -1 : 1; return a.name.localeCompare(b.name); });
-    if (!items.length) list.append(el('div', { class: 'empty' }, '空目录'));
+    if (!items.length) list.append(el('div', { class: 'empty' }, state.repo && state.repo.empty ? '空仓库：还没有任何文件，点击「＋ 新建文件」开始' : '空目录'));
     for (const item of items) {
       const isDir = item.type === 'dir';
-      const row = el('div', { class: 'item' }, el('span', { class: 'icon' }, isDir ? '📁' : '📄'), el('span', { class: 'name', onclick: () => (isDir ? loadContents(item.path) : openEditor(item)) }, item.name), el('span', { class: 'meta' }, isDir ? '' : formatSize(item.size)));
-      const actions = el('div', { class: 'actions' }); if (!isDir) actions.append(el('button', { onclick: () => openEditor(item) }, '编辑'));
+      const row = el('div', { class: 'item' },
+        el('span', { class: 'icon' }, isDir ? '📁' : '📄'),
+        el('span', { class: 'name', onclick: () => (isDir ? loadContents(item.path) : openEditor(item)) }, item.name),
+        el('span', { class: 'meta' }, isDir ? '' : formatSize(item.size))
+      );
+      const actions = el('div', { class: 'actions' });
+      if (!isDir) actions.append(el('button', { onclick: () => openEditor(item) }, '编辑'));
       actions.append(el('button', { onclick: () => showRenameDialog(item) }, '重命名'), el('button', { class: 'danger', onclick: () => deleteItem(item) }, '删除'));
       row.append(actions); list.append(row);
     }
-    m.append(list); $('#btnReleases').style.display = ''; $('#title').textContent = state.repo.full_name + (state.path ? '/' + state.path : '');
+    m.append(list);
+    $('#title').textContent = state.repo.full_name + (state.path ? '/' + state.path : '');
   }
 
   // 登录/仓库
-  async function doLogin(token) { const res = await fetch(`${API}/user?access_token=${encodeURIComponent(token)}`); if (!res.ok) throw new Error('令牌无效或已过期'); const user = await res.json(); state.token = token; state.user = user; localStorage.setItem('gitee_token', token); $('#btnLogout').style.display = ''; await loadRepos(); }
+  async function doLogin(token) {
+    const res = await fetch(`${API}/user?access_token=${encodeURIComponent(token)}`);
+    if (!res.ok) throw new Error('令牌无效或已过期');
+    state.user = await res.json();
+    state.token = token;
+    localStorage.setItem('gitee_token', token);
+    await loadRepos();
+  }
 
   function showLoginDialog() {
     const input = el('input', { type: 'password', placeholder: 'Gitee 私人令牌', autocomplete: 'off' });
-    showModal({ title: '登录 Gitee', build: (body) => body.append(el('label', {}, '私人令牌'), input, el('div', { class: 'hint' }, '前往 Gitee → 设置 → 私人令牌 生成，需勾选 projects 权限。', el('br'), '令牌仅保存在本浏览器 localStorage，不会上传到任何第三方服务器。')), buttons: [{ label: '取消', onClick: (close) => { close(); renderLoggedOut(); } }, { label: '登录', class: 'primary', onClick: async (close) => { const t = input.value.trim(); if (!t) return toast('请输入令牌'); try { await doLogin(t); close(); } catch (e) { toast(e.message); } } }] });
+    showModal({
+      title: '登录 Gitee',
+      build: (body) => body.append(
+        el('label', {}, '私人令牌'), input,
+        el('div', { class: 'hint' }, '前往 Gitee → 设置 → 私人令牌 生成，需勾选 projects 权限。', el('br'), '令牌仅保存在本浏览器 localStorage，不会上传到任何第三方服务器。')
+      ),
+      buttons: [
+        { label: '取消', onClick: (close) => { close(); renderLoggedOut(); } },
+        { label: '登录', class: 'primary', onClick: async (close) => {
+            const t = input.value.trim();
+            if (!t) return toast('请输入令牌');
+            try { await doLogin(t); close(); } catch (e) { toast(e.message); }
+        } }
+      ]
+    });
     setTimeout(() => input.focus(), 50);
   }
 
   async function loadRepos() {
     setMainLoading('正在加载仓库…');
-    try { const repos = await api(tq('/user/repos?per_page=100&sort=updated')); state.repos = repos; state.repo = null; state.path = ''; renderRepoList(); }
-    catch (e) { if (e.message.includes('令牌')) { localStorage.removeItem('gitee_token'); state.token = ''; renderLoggedOut(); } else setMainError(e.message); }
+    try {
+      const repos = await api(tq('/user/repos?per_page=100&sort=updated'));
+      state.repos = repos; state.repo = null; state.path = ''; renderRepoList();
+    } catch (e) {
+      if (e.status === 401) { localStorage.removeItem('gitee_token'); state.token = ''; renderLoggedOut(); }
+      else setMainError(e.message);
+    }
   }
 
-  // 修正：从 full_name 解析 owner，不再依赖 namespace
-  function enterRepo(repo) {
+  // 关键修复：从 full_name 解析 owner，并进入前拉一次仓库详情获取准确 default_branch 与空仓库标记
+  async function enterRepo(repo) {
     const parts = repo.full_name.split('/');
-    state.repo = { owner: parts[0], name: parts[1], full_name: repo.full_name, default_branch: repo.default_branch || 'master' };
-    state.path = ''; loadContents('');
+    const owner = parts[0], name = parts[1];
+    let defaultBranch = repo.default_branch || 'master';
+    let empty = false;
+
+    setMainLoading('打开仓库…');
+    try {
+      const detail = await api(tq(`/repos/${owner}/${name}`));
+      defaultBranch = detail.default_branch || defaultBranch;
+      empty = !!detail.empty;
+    } catch (_) { /* 详情失败不阻塞，用 /user/repos 里已有的值 */ }
+
+    state.repo = { owner, name, full_name: repo.full_name, default_branch: defaultBranch, empty };
+    state.path = '';
+
+    if (empty) {
+      // 空仓库：不请求 contents（会返回 404），直接显示空文件列表
+      state.items = [];
+      renderFileList();
+      toast('这是空仓库，还没有任何文件');
+      return;
+    }
+
+    loadContents('');
   }
 
-  // 修正：404 时重置状态并渲染返回按钮
   async function loadContents(path) {
     setMainLoading('加载中…');
-    try { const data = await api(contentsUrl(path)); const items = Array.isArray(data) ? data : [data]; state.items = items; state.path = path; renderFileList(); }
-    catch (e) { state.path = ''; state.items = []; setMainError(el('div', {}, el('div', { style: 'margin-bottom:16px;' }, e.message), el('button', { onclick: () => { state.repo = null; renderRepoList(); } }, '← 返回仓库列表'))); }
+    try {
+      const data = await api(contentsUrl(path));
+      const items = Array.isArray(data) ? data : [data];
+      state.items = items; state.path = path; renderFileList();
+    } catch (e) {
+      state.path = ''; state.items = [];
+      let msg = e.message;
+      if (e.status === 404) {
+        if (path === '') {
+          msg = `无法读取仓库内容。\n可能原因：\n1) 仓库为空（没有任何提交）\n2) 默认分支 "${state.repo?.default_branch || '未知'}" 不存在\n3) 无权访问该仓库`;
+        } else {
+          msg = `路径 "${path}" 不存在或无权访问`;
+        }
+      }
+      setMainError(
+        el('div', {},
+          el('div', { style: 'margin-bottom:16px; white-space:pre-line;' }, msg),
+          el('button', { onclick: () => { state.repo = null; state.path = ''; renderRepoList(); } }, '← 返回仓库列表')
+        )
+      );
+    }
   }
 
   function goUp() { const parts = state.path.split('/'); parts.pop(); loadContents(parts.join('/')); }
@@ -251,7 +356,6 @@
 
   async function collectFiles(path) { const data = await api(contentsUrl(path)); const items = Array.isArray(data) ? data : [data]; const files = []; for (const it of items) { if (it.type === 'file') files.push(it); else if (it.type === 'dir') files.push(...await collectFiles(it.path)); } return files; }
   async function deleteDir(path) { const files = await collectFiles(path); if (!files.length) throw new Error('目录为空，无需删除'); for (const f of files) await deleteFile(f.path, f.sha, `delete: ${f.path}`); }
-
   async function deleteItem(item) { if (!confirm(`确定删除 ${item.name}？`)) return; try { if (item.type === 'file') await deleteFile(item.path, item.sha, `delete: ${item.path}`); else await deleteDir(item.path); toast('已删除'); await loadContents(state.path); } catch (e) { toast(e.message); } }
 
   function showNewFileDialog() {
@@ -278,7 +382,7 @@
   async function renameFile(oldPath, newPath) { const data = await api(contentsUrl(oldPath)); const content = b64Decode(data.content || ''); await createFile(newPath, content, `rename: ${oldPath} -> ${newPath}`); await deleteFile(oldPath, data.sha, `rename: ${oldPath} -> ${newPath}`); }
   async function renameDir(oldPath, newPath) { const files = await collectFiles(oldPath); if (!files.length) throw new Error('目录为空，无需移动'); for (const f of files) { const rel = f.path.startsWith(oldPath + '/') ? f.path.slice(oldPath.length + 1) : f.name; const target = newPath + '/' + rel; const data = await api(contentsUrl(f.path)); const content = b64Decode(data.content || ''); await createFile(target, content, `move: ${f.path} -> ${target}`); await deleteFile(f.path, data.sha, `move: ${f.path} -> ${target}`); } }
 
-  // Releases（逻辑不变，仅适配 api 的 404 处理）
+  // Releases
   async function showReleases() {
     if (!state.repo) return; const { owner, name } = state.repo;
     try { const releases = await api(tq(`/repos/${owner}/${name}/releases?per_page=100`)); showModal({ title: 'Releases', wide: true, build: (body) => { if (!releases.length) { body.append(el('div', { class: 'empty' }, '暂无 Release')); return; } for (const rel of releases) { const card = el('div', { class: 'release-card' }, el('h3', {}, rel.tag_name + (rel.name ? ' · ' + rel.name : '')), el('div', { class: 'sub' }, rel.created_at || '')); if (rel.body) card.append(el('div', { class: 'rbody' }, rel.body)); card.append(el('div', { class: 'actions' }, el('button', { onclick: () => editRelease(rel) }, '编辑发布信息'), el('button', { onclick: () => showAttachments(rel) }, '管理附件'))); body.append(card); } }, buttons: [{ label: '关闭', onClick: (close) => close() }] }); }
@@ -305,8 +409,20 @@
 
   // 启动
   function initHeaderButtons() {
+    $('#btnBack').addEventListener('click', () => {
+      if (!state.repo) return;
+      state.repo = null;
+      state.path = '';
+      state.items = [];
+      renderRepoList();
+    });
     $('#btnReleases').addEventListener('click', () => { if (state.repo) showReleases(); else toast('请先进入一个仓库'); });
-    $('#btnLogout').addEventListener('click', () => { if (!confirm('退出登录？')) return; localStorage.removeItem('gitee_token'); state.token = ''; state.user = null; state.repos = []; state.repo = null; state.path = ''; renderLoggedOut(); });
+    $('#btnLogout').addEventListener('click', () => {
+      if (!confirm('退出登录？')) return;
+      localStorage.removeItem('gitee_token');
+      state.token = ''; state.user = null; state.repos = []; state.repo = null; state.path = ''; state.items = [];
+      renderLoggedOut();
+    });
   }
   async function bootstrap() {
     initTheme(); initHeaderButtons();
