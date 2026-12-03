@@ -293,6 +293,7 @@
     const sep = url.includes('?') ? '&' : '?';
     return `${url}${sep}_t=${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   }
+
   async function api(path, options = {}) {
     const baseUrl = path.startsWith('http') ? path : API + path;
     const method = (options.method || 'GET').toUpperCase();
@@ -634,6 +635,7 @@
       m.setHeaderButtons([editButton, dlButton]);
     }
   }
+
   // ============ 仓库管理 API ============
   async function createRepo(name, description, isPrivate) {
     await api(tq('/user/repos'), {
@@ -974,6 +976,7 @@
 
   async function renameFile(oldPath, newPath) { const data = await api(contentsUrl(oldPath)); const content = b64Decode(data.content || ''); await createFile(newPath, content, `rename: ${oldPath} -> ${newPath}`); await deleteFile(oldPath, data.sha, `rename: ${oldPath} -> ${newPath}`); }
   async function renameDir(oldPath, newPath) { const files = await collectFiles(oldPath); if (!files.length) throw new Error('目录为空，无需移动'); for (const f of files) { const rel = f.path.startsWith(oldPath + '/') ? f.path.slice(oldPath.length + 1) : f.name; const target = newPath + '/' + rel; const data = await api(contentsUrl(f.path)); const content = b64Decode(data.content || ''); await createFile(target, content, `move: ${f.path} -> ${target}`); await deleteFile(f.path, data.sha, `move: ${f.path} -> ${target}`); } }
+
   // ============ Releases ============
   function renderReleaseList(body, releases, onChange) {
     if (!releases.length) {
@@ -1110,6 +1113,79 @@
     return Array.isArray(files) ? files : [];
   }
 
+  // ★ 上传附件：字段名必须为 file；不能手写 Content-Type（boundary 由浏览器生成）
+  async function sendAttachUpload(rel, file, useHeader) {
+    const { owner, name } = state.repo;
+    const path = `/repos/${owner}/${name}/releases/${rel.id}/attach_files`;
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    const opts = { method: 'POST', body: fd };
+    const url = useHeader ? API + path : tq(API + path);
+    if (useHeader) opts.headers = { Authorization: 'token ' + state.token };
+    const res = await fetch(url, opts);
+    let text = '';
+    try { text = await res.text(); } catch (_) {}
+    return { ok: res.ok, status: res.status, text };
+  }
+
+  async function repoWritable() {
+    const { owner, name } = state.repo;
+    try {
+      const repo = await api(tq(`/repos/${owner}/${name}`));
+      const p = repo && repo.permission;
+      if (p && p.push === false) {
+        return { ok: false, detail: `当前账号${state.user ? ' ' + state.user.login : ''} 对该仓库没有写权限（permission.push = false）` };
+      }
+    } catch (_) { /* 读不到仓库详情时继续尝试上传 */ }
+    return { ok: true };
+  }
+
+  async function uploadAttachment(rel, file, close) {
+    if (file.size > 100 * 1024 * 1024) return toast('附件超过 100 MB，Gitee 不支持上传');
+    const perm = await repoWritable();
+    if (!perm.ok) return showUploadError(rel, 403, perm.detail);
+
+    let r = await sendAttachUpload(rel, file, false);
+    // 403/401 多半是 token 位置或权限问题：改用 Authorization 头再试一次
+    if (!r.ok && (r.status === 401 || r.status === 403)) r = await sendAttachUpload(rel, file, true);
+    if (r.ok) {
+      toast('已上传'); if (close) close(); await showAttachments(rel);
+      return;
+    }
+    if (r.status === 404) return showUploadError(rel, 404, r.text);
+    showUploadError(rel, r.status, r.text);
+  }
+
+  function showUploadError(rel, status, detail) {
+    const { owner, name } = state.repo;
+    const tips = [
+      '令牌权限：Gitee 个人访问令牌必须勾选 projects（仓库读写）。只读令牌上传附件一定返回 403。',
+      `仓库归属：该 Release 属于 ${owner}/${name}，当前账号${state.user ? ' ' + state.user.login : ''} 需是仓库拥有者或成员；组织仓库还需具备写权限。`,
+      '企业版 / 私有仓库：令牌必须能访问该仓库所属空间，否则同样被拒。',
+      '文件限制：单个附件不超过 100 MB，且不能为空文件。'
+    ];
+    showModal({
+      title: '上传失败（' + status + '）',
+      wide: true,
+      build: (body) => {
+        body.append(el('div', { class: 'hint', style: 'color:#d93025; margin-bottom:6px;' },
+          status === 403
+            ? 'Gitee 拒绝了这次上传：当前身份没有向该 Release 写附件的权限。'
+            : status === 404
+              ? 'Gitee 找不到该 Release 或附件接口，请确认仓库与发布仍然存在。'
+              : 'Gitee 返回了错误，请按下面几条排查。'));
+        const ul = el('ul', { style: 'margin:8px 0 14px 18px; line-height:1.9; font-size:13px;' });
+        for (const t of tips) ul.append(el('li', {}, t));
+        body.append(ul);
+        if (detail) body.append(el('div', { class: 'hint', style: 'word-break:break-all;' }, '原始响应：' + String(detail).slice(0, 300)));
+      },
+      buttons: [
+        { label: '重新生成令牌', onClick: () => openExternalUrl('https://gitee.com/personal_access_tokens') },
+        { label: '去网页上传', class: 'primary', onClick: () => openExternalUrl(`https://gitee.com/${owner}/${name}/releases/edit/${encodeURIComponent(rel.tag_name)}`) }
+      ]
+    });
+  }
+
   async function showAttachments(rel) {
     const { owner, name } = state.repo;
     let release = null, uploads = [], listErr = '';
@@ -1127,11 +1203,10 @@
           onclick: async () => {
             const f = fileInput.files[0];
             if (!f) return toast('请选择文件');
-            try {
-              const fd = new FormData(); fd.append('file', f);
-              await api(tq(`/repos/${owner}/${name}/releases/${rel.id}/attach_files`), { method: 'POST', body: fd });
-              toast('已上传'); close(); await showAttachments(rel);
-            } catch (e) { toast(e.message); }
+            uploadBtn.disabled = true; uploadBtn.textContent = '上传中…';
+            try { await uploadAttachment(rel, f, close); }
+            catch (e) { toast('上传失败：' + e.message); }
+            finally { uploadBtn.disabled = false; uploadBtn.textContent = '上传'; }
           }
         }, '上传');
         body.append(
