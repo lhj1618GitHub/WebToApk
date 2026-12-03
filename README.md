@@ -24,8 +24,8 @@
 | --- | --- | --- |
 | `build_target` | **主页来源**：填 HTML 文件路径（如 `sample.html`）或 `http(s)://` 开头的 URL | `todo/sample.html` |
 | `assets_dir` | 额外静态资源目录（**仅 HTML 文件模式生效**，URL 模式忽略） | 空 |
-| `app_name` | 应用显示名称 | `WebApp` |
-| `package_name` | 应用包名 | `com.example.webapp` |
+| `app_name` | 应用显示名称 | `App` |
+| `package_name` | 应用包名 | `com.app.webapp` |
 | `version_name` | 版本名 | `1.0.0` |
 | `version_code` | 版本号（整数） | `1` |
 | `icon_file` | 图标路径（png/jpg） | 空（系统默认图标） |
@@ -44,7 +44,7 @@
 .github/workflows/build-apk.yml   CI 工作流
 scripts/prepare-assets.sh         把 HTML/资源/图标搬运到 Android 工程
 android/                          WebView 壳工程（AGP 8.5 + JDK 17）
-sample.html                        示例主页，可替换为自己的页面
+Tool/sample.html                        示例主页，可替换为自己的页面
 ```
 
 ## 关于签名
@@ -93,7 +93,7 @@ sample.html                        示例主页，可替换为自己的页面
 
 ```bash
 export ANDROID_HOME=/path/to/android-sdk
-export HTML_FILE=sample.html
+export HTML_FILE=Tool/sample.html
 bash scripts/prepare-assets.sh
 cd android && gradle assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
