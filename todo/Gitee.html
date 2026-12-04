@@ -75,11 +75,6 @@
   .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 10px 18px; border-radius: 20px; font-size: 14px; opacity: 0; transition: opacity 0.2s, bottom 0.2s; pointer-events: none; z-index: 1000; max-width: 80vw; text-align: center; }
   .toast.show { opacity: 1; bottom: 32px; }
   .empty { text-align: center; color: var(--meta); padding: 40px 16px; font-size: 14px; line-height: 1.7; }
-  .release-card { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; }
-  .release-card h3 { margin: 0 0 4px; font-size: 14px; word-break: break-all; }
-  .release-card .sub { font-size: 12px; color: var(--meta); margin-bottom: 8px; }
-  .release-card .rbody { font-size: 13px; white-space: pre-wrap; margin-bottom: 8px; }
-  .release-card .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
   .attach-item { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); }
   .attach-item:last-child { border-bottom: none; }
   .attach-item .aname { flex: 1; word-break: break-all; font-size: 13px; }
@@ -198,6 +193,11 @@
   }
   const $ = (s) => document.querySelector(s);
   let toastTimer;
+  // 行内小按钮（ghost）：统一 18 处重复的 class/title/onclick 写法
+  function ghostBtn(label, onclick, title, danger) {
+    return el('button', { class: danger ? 'ghost danger' : 'ghost', title: title || label, onclick }, label);
+  }
+
   function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2800); }
 
   function formatSize(n) { if (n == null) return ''; if (n < 1024) return n + ' B'; if (n < 1024*1024) return (n/1024).toFixed(1) + ' KB'; return (n/1024/1024).toFixed(2) + ' MB'; }
@@ -296,6 +296,10 @@
   }
 
   async function api(path, options = {}) {
+    // body 传普通对象时自动序列化并补 JSON 头，避免每个调用点重复写 headers + JSON.stringify
+    if (options.body && typeof options.body === 'object' && !(options.body instanceof FormData) && !(options.body instanceof Blob)) {
+      options = { ...options, headers: { ...(options.headers || {}), 'Content-Type': 'application/json' }, body: JSON.stringify(options.body) };
+    }
     const baseUrl = path.startsWith('http') ? path : API + path;
     const method = (options.method || 'GET').toUpperCase();
     let url = baseUrl;
@@ -429,6 +433,77 @@
     let result = `https://gitee.com/${owner}/${name}/${prefix}/${branch}/${encoded}`;
     if (kind === 'img' && !url.includes('?')) result += `?_t=${Date.now()}`;
     return result;
+  }
+
+  // 仓库内链接在应用内打开：文件/目录走内部浏览，Releases 走内部面板，其余交给外部浏览器
+  function bindRepoLinks(container) {
+    container.addEventListener('click', (e) => {
+      const a = e.target && e.target.closest ? e.target.closest('a') : null;
+      if (!a || !container.contains(a)) return;
+      const href = a.getAttribute('href') || '';
+      if (!href) return;
+      e.preventDefault();
+      if (href.startsWith('#')) {
+        const id = href.slice(1);
+        const target = id ? container.querySelector('#' + CSS.escape(id)) : null;
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+      handleRepoLink(href, container);
+    });
+  }
+
+  function handleRepoLink(href, container) {
+    const closeOwn = () => { const ov = container.closest ? container.closest('.overlay') : null; if (ov) ov.remove(); };
+    if (/^(mailto:|tel:)/i.test(href)) { window.location.href = href; return; }
+    if (!state.repo) { openExternalUrl(href); return; }
+    let u;
+    try { u = new URL(href, location.href); } catch (_) { openExternalUrl(href); return; }
+    const { owner, name } = state.repo;
+    const prefix = `/${owner}/${name}/`.toLowerCase();
+    const pathname = u.pathname.toLowerCase();
+    if (u.hostname !== 'gitee.com' || !pathname.startsWith(prefix)) { openExternalUrl(href); return; }
+
+    const rest = decodeURIComponent(u.pathname.slice(prefix.length)).split('/').filter((x) => x !== '');
+    const kind = (rest[0] || '').toLowerCase();
+    const target = rest.slice(2).join('/');
+
+    if (kind === 'releases') { closeOwn(); openReleasesInternal(rest.slice(1).join('/')); return; }
+    if (kind === 'blob' || kind === 'tree' || kind === 'raw') {
+      if (!target) { closeOwn(); loadContents(''); return; }
+      openRepoPathInternal(target, kind, closeOwn);
+      return;
+    }
+    // 其他仓库页面（issues / pulls / wiki 等）仍按外部链接处理
+    openExternalUrl(href);
+  }
+
+  async function openRepoPathInternal(path, kind, closeOwn) {
+    try {
+      const data = await api(contentsUrl(path));
+      const isDir = Array.isArray(data);
+      closeOwn();
+      if (isDir) { loadContents(path); return; }
+      const fileName = path.split('/').pop();
+      if (kind === 'raw') { confirmDownload({ type: 'file', name: fileName, path, size: data.size }); return; }
+      previewFile({ type: 'file', name: fileName, path, size: data.size }, data);
+    } catch (e) { toast('打开失败：' + e.message); }
+  }
+
+  // 内部 Releases：tag 链接直接打开对应发布详情，其余打开最新发布面板
+  async function openReleasesInternal(restPath) {
+    if (!state.repo) return;
+    const { owner, name } = state.repo;
+    const parts = String(restPath || '').split('/').filter(Boolean);
+    const tagFromLink = parts[0] === 'tag' ? parts.slice(1).join('/') : '';
+    if (tagFromLink) {
+      try {
+        const rel = (await fetchReleases()).find((r) => r.tag_name === tagFromLink);
+        if (rel) { showReleaseDetail(rel); return; }
+        toast('未找到发布 ' + tagFromLink + '，已打开 Releases 面板');
+      } catch (_) { /* 失败则退回默认面板 */ }
+    }
+    showReleases();
   }
 
   function renderMarkdown(src, baseDir) {
@@ -594,6 +669,7 @@
       const box = el('div', { class: 'readme-box', style: 'margin-top:0;' });
       const baseDir = item.path.split('/').slice(0, -1).join('/');
       try { box.innerHTML = renderMarkdown(textContent, baseDir); } catch (_) { box.textContent = textContent; }
+      bindRepoLinks(box);
       container.append(box);
       return;
     }
@@ -605,12 +681,12 @@
     container.append(el('pre', { class: 'code-preview' }, el('code', {}, textContent)));
   }
 
-  async function previewFile(item) {
+  async function previewFile(item, pre) {
     const isImg = looksLikeImage(item.name);
     const isText = looksLikeText(item.name);
     let rawB64 = '', textContent = '', sha = '';
     try {
-      const data = await api(contentsUrl(item.path));
+      const data = pre || await api(contentsUrl(item.path));
       sha = data.sha;
       rawB64 = (data.content || '').replace(/\s/g, '');
       if (isText && !isImg) textContent = b64Decode(rawB64);
@@ -657,21 +733,19 @@
   async function createRepo(name, description, isPrivate) {
     await api(tq('/user/repos'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      body: {
         name: name,
         description: description || '',
         private: !!isPrivate,
         auto_init: true
-      })
+      }
     });
   }
 
   async function renameRepo(oldOwner, oldName, newName) {
     await api(tq(`/repos/${oldOwner}/${oldName}`), {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: newName })
+      body: { name: newName }
     });
   }
 
@@ -822,8 +896,8 @@
         el('span', { class: 'meta' }, repo.default_branch || 'master')
       );
       const actions = el('div', { class: 'actions' },
-        el('button', { class: 'ghost', title: '重命名仓库', onclick: () => showRenameRepoDialog(repo) }, '改名'),
-        el('button', { class: 'ghost danger', title: '删除仓库', onclick: () => confirmDeleteRepo(repo) }, '删除')
+        ghostBtn('改名', () => showRenameRepoDialog(repo), '重命名仓库'),
+        ghostBtn('删除', () => confirmDeleteRepo(repo), '删除仓库', true)
       );
       row.append(actions);
       list.append(row);
@@ -865,10 +939,10 @@
       );
       const actions = el('div', { class: 'actions' });
       // ★ 移除了“查看”按钮，仅保留下载、重命名和删除
-      if (!isDir) actions.append(el('button', { class: 'ghost', title: '下载文件', onclick: () => confirmDownload(item) }, '下载'));
+      if (!isDir) actions.append(ghostBtn('下载', () => confirmDownload(item), '下载文件'));
       if (writable) actions.append(
-        el('button', { class: 'ghost', title: '重命名 / 移动', onclick: () => showRenameDialog(item) }, '改名'),
-        el('button', { class: 'ghost danger', title: '删除', onclick: () => deleteItem(item) }, '删除')
+        ghostBtn('改名', () => showRenameDialog(item), '重命名 / 移动'),
+        ghostBtn('删除', () => deleteItem(item), '删除', true)
       );
       row.append(actions);
       list.append(row);
@@ -889,7 +963,7 @@
       if (reqId !== contentsReqId) { placeholder.remove(); return; }
       const content = b64Decode(data.content || '');
       placeholder.classList.remove('readme-loading');
-      try { placeholder.innerHTML = renderMarkdown(content, state.path); }
+      try { placeholder.innerHTML = renderMarkdown(content, state.path); bindRepoLinks(placeholder); }
       catch (err) { placeholder.textContent = 'README 渲染失败'; placeholder.classList.add('readme-loading'); }
     } catch (e) { placeholder.remove(); }
   }
@@ -996,9 +1070,9 @@
   function goUp() { const parts = state.path.split('/'); parts.pop(); loadContents(parts.join('/')); }
 
   // ============ 文件 CRUD ============
-  async function createFile(path, content, message) { const { owner, name, default_branch } = state.repo; await api(tq(`/repos/${owner}/${name}/contents/${encPath(path)}`), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: b64Encode(content), message, branch: default_branch }) }); }
-  async function updateFile(path, content, sha, message) { const { owner, name, default_branch } = state.repo; await api(tq(`/repos/${owner}/${name}/contents/${encPath(path)}`), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: b64Encode(content), message, sha, branch: default_branch }) }); }
-  async function deleteFile(path, sha, message) { const { owner, name, default_branch } = state.repo; await api(tq(`/repos/${owner}/${name}/contents/${encPath(path)}`), { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message, sha, branch: default_branch }) }); }
+  async function createFile(path, content, message) { const { owner, name, default_branch } = state.repo; await api(tq(`/repos/${owner}/${name}/contents/${encPath(path)}`), { method: 'POST', body: { content: b64Encode(content), message, branch: default_branch } }); }
+  async function updateFile(path, content, sha, message) { const { owner, name, default_branch } = state.repo; await api(tq(`/repos/${owner}/${name}/contents/${encPath(path)}`), { method: 'PUT', body: { content: b64Encode(content), message, sha, branch: default_branch } }); }
+  async function deleteFile(path, sha, message) { const { owner, name, default_branch } = state.repo; await api(tq(`/repos/${owner}/${name}/contents/${encPath(path)}`), { method: 'DELETE', body: { message, sha, branch: default_branch } }); }
 
   async function collectFiles(path) { const data = await api(contentsUrl(path)); const items = Array.isArray(data) ? data : [data]; const files = []; for (const it of items) { if (it.type === 'file') files.push(it); else if (it.type === 'dir') files.push(...await collectFiles(it.path)); } return files; }
   async function deleteDir(path) { const files = await collectFiles(path); if (!files.length) throw new Error('目录为空，无需删除'); for (const f of files) await deleteFile(f.path, f.sha, `delete: ${f.path}`); }
@@ -1024,6 +1098,12 @@
   async function renameDir(oldPath, newPath) { const files = await collectFiles(oldPath); if (!files.length) throw new Error('目录为空，无需移动'); for (const f of files) { const rel = f.path.startsWith(oldPath + '/') ? f.path.slice(oldPath.length + 1) : f.name; const target = newPath + '/' + rel; const data = await api(contentsUrl(f.path)); const content = b64Decode(data.content || ''); await createFile(target, content, `move: ${f.path} -> ${target}`); await deleteFile(f.path, data.sha, `move: ${f.path} -> ${target}`); } }
 
   // ============ Releases ============
+  async function fetchReleases() {
+    const { owner, name } = state.repo;
+    const list = await api(tq(`/repos/${owner}/${name}/releases?per_page=100`));
+    return Array.isArray(list) ? list : [];
+  }
+
   function releaseWhen(rel) {
     return rel && rel.created_at ? new Date(rel.created_at).toLocaleString('zh-CN') : '';
   }
@@ -1057,8 +1137,8 @@
       style: 'margin-top:14px; white-space:pre-wrap; word-break:break-word; max-height:46vh; overflow:auto;'
     }, rel.body || '（无发布说明）'));
     body.append(el('div', { class: 'actions', style: 'margin-top:16px;' },
-      el('button', { class: 'ghost', title: '编辑发布信息', onclick: () => editRelease(rel, onChanged) }, '编辑'),
-      el('button', { class: 'ghost', title: '管理附件', onclick: () => showAttachments(rel) }, '附件'),
+      ghostBtn('编辑', () => editRelease(rel, onChanged), '编辑发布信息'),
+      ghostBtn('附件', () => showAttachments(rel), '管理附件'),
       el('button', {
         class: 'ghost', title: '在 Gitee 网页查看该发布',
         onclick: () => openExternalUrl(`https://gitee.com/${state.repo.owner}/${state.repo.name}/releases/tag/${encodeURIComponent(rel.tag_name)}`)
@@ -1082,9 +1162,7 @@
 
     async function reload() {
       try {
-        const list = await api(tq(`/repos/${owner}/${name}/releases?per_page=100`));
-        const releases = Array.isArray(list) ? list : [];
-        state.releases = releases;
+        const releases = await fetchReleases();
         if (!releases.length) {
           bodyBox.innerHTML = '';
           bodyBox.append(el('div', { class: 'empty' }, '暂无 Release', el('br'), '点击右上角「＋ 新建」创建第一个发布'));
@@ -1109,9 +1187,7 @@
 
     async function reload() {
       try {
-        const list = await api(tq(`/repos/${owner}/${name}/releases?per_page=100`));
-        const releases = Array.isArray(list) ? list : [];
-        state.releases = releases;
+        const releases = await fetchReleases();
         statusEl.textContent = releases.length ? `共 ${releases.length} 条发布，按时间倒序；点击「查看」打开单条详情。` : '';
         listBox.innerHTML = '';
         if (!releases.length) {
@@ -1135,10 +1211,10 @@
                 (rel.body ? ' · ' + (rel.body.length > 60 ? rel.body.slice(0, 60).replace(/\s+/g, ' ') + '…' : rel.body.replace(/\s+/g, ' ')) : ''))
             ),
             el('div', { class: 'actions', style: 'flex:0 0 auto;' },
-              el('button', { class: 'ghost', title: '查看该发布', onclick: () => showReleaseDetail(rel, reload) }, '查看'),
-              el('button', { class: 'ghost', title: '编辑发布信息', onclick: () => editRelease(rel, reload) }, '编辑'),
-              el('button', { class: 'ghost', title: '管理附件', onclick: () => showAttachments(rel) }, '附件'),
-              el('button', { class: 'ghost danger', title: '删除该发布', onclick: () => confirmDeleteRelease(rel, () => { reload(); if (onChanged) onChanged(); }) }, '删除')
+              ghostBtn('查看', () => showReleaseDetail(rel, reload), '查看该发布'),
+              ghostBtn('编辑', () => editRelease(rel, reload), '编辑发布信息'),
+              ghostBtn('附件', () => showAttachments(rel), '管理附件'),
+              ghostBtn('删除', () => confirmDeleteRelease(rel, () => { reload(); if (onChanged) onChanged(); }), '删除该发布', true)
             )
           );
           listBox.append(row);
@@ -1163,8 +1239,7 @@
 
     async function refresh() {
       try {
-        const list = await api(tq(`/repos/${owner}/${name}/releases?per_page=100`));
-        const found = (Array.isArray(list) ? list : []).find((r) => r.id === rel.id);
+        const found = (await fetchReleases()).find((r) => r.id === rel.id);
         if (found) { rel = found; renderReleaseDetail(bodyBox, rel, refresh, false, 0); }
         else { toast('该发布已不存在'); }
       } catch (e) { toast(e.message); }
@@ -1231,14 +1306,13 @@
             try {
               await api(tq(`/repos/${owner}/${name}/releases`), {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
+                body: {
                   tag_name: tag,
                   name: titleInput.value.trim() || tag,
                   body: bodyInput.value,
                   target_commitish: branchInput.value.trim() || default_branch || 'master',
                   prerelease: preCheck.checked
-                })
+                }
               });
               close(); toast('发布已创建');
               if (afterCreate) afterCreate();
@@ -1269,7 +1343,7 @@
         { label: '保存', class: 'primary', onClick: async (close) => {
             const { owner, name } = state.repo;
             try {
-              await api(tq(`/repos/${owner}/${name}/releases/${rel.id}`), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: nameInput.value, body: bodyInput.value }) });
+              await api(tq(`/repos/${owner}/${name}/releases/${rel.id}`), { method: 'PATCH', body: { name: nameInput.value, body: bodyInput.value } });
               close(); toast('已更新');
               if (onChange) onChange();
             } catch (e) { toast(e.message); }
@@ -1399,7 +1473,7 @@
         for (const a of uploads) listEl.append(el('div', { class: 'attach-item' },
           el('span', { class: 'aname' }, a.name),
           el('span', { class: 'asize' }, formatSize(a.size)),
-          el('button', { class: 'ghost', title: '下载附件', onclick: () => confirmAttachment(rel, a) }, '下载'),
+          ghostBtn('下载', () => confirmAttachment(rel, a), '下载附件'),
           el('button', {
             class: 'ghost danger',
             title: '删除附件',
@@ -1420,7 +1494,7 @@
           for (const s of sources) srcEl.append(el('div', { class: 'attach-item' },
             el('span', { class: 'aname' }, s.name),
             el('span', { class: 'asize' }, ''),
-            el('button', { class: 'ghost', title: '下载源码包', onclick: () => confirmSourceArchive(s) }, '下载')
+            ghostBtn('下载', () => confirmSourceArchive(s), '下载源码包')
           ));
           body.append(srcEl);
         }
@@ -1538,7 +1612,7 @@
         el('div', { style: 'font-size:12px; color:var(--meta); margin-top:5px; line-height:1.6; word-break:break-word;' }, desc),
         el('div', { style: 'font-size:12px; color:var(--meta); margin-top:5px;' }, meta.join(' · '))
       ),
-      el('button', { class: 'ghost', title: '在应用内查看该仓库', onclick: open }, '查看')
+      ghostBtn('查看', open, '在应用内查看该仓库')
     );
   }
 
@@ -1597,7 +1671,7 @@
         statusEl.textContent = `关键词「${kw}」· ${gte ? '命中 ' + total + '+ 条' : '共 ' + total + ' 条'} · 已显示 ${count} 条`;
         moreBox.innerHTML = '';
         if (hits.length === SIZE && count < 500) {
-          moreBox.append(el('button', { class: 'ghost', onclick: () => load(true) }, '加载更多'));
+          moreBox.append(ghostBtn('加载更多', () => load(true), '加载更多'));
         }
       } catch (e) {
         if (count === 0) {
