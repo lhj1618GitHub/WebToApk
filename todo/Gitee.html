@@ -1132,10 +1132,18 @@
       releaseWhen(rel) + (rel.target_commitish ? ' · 基于 ' + rel.target_commitish : '') +
       (total ? ' · 共 ' + total + ' 条发布' : '')
     ));
-    body.append(el('div', {
-      class: 'rbody',
-      style: 'margin-top:14px; white-space:pre-wrap; word-break:break-word; max-height:46vh; overflow:auto;'
-    }, rel.body || '（无发布说明）'));
+    // 发布说明按 Markdown 渲染；链接沿用仓库内/外分流规则
+    const note = el('div', {
+      class: 'readme-box rbody',
+      style: 'margin-top:14px; max-height:46vh; overflow:auto;'
+    });
+    if (rel.body && rel.body.trim()) {
+      try { note.innerHTML = renderMarkdown(rel.body, ''); } catch (_) { note.style.whiteSpace = 'pre-wrap'; note.textContent = rel.body; }
+      bindRepoLinks(note);
+    } else {
+      note.append(el('div', { class: 'hint', style: 'margin:0;' }, '（无发布说明）'));
+    }
+    body.append(note);
     body.append(el('div', { class: 'actions', style: 'margin-top:16px;' },
       ghostBtn('编辑', () => editRelease(rel, onChanged), '编辑发布信息'),
       ghostBtn('附件', () => showAttachments(rel), '管理附件'),
