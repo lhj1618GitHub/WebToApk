@@ -784,10 +784,32 @@
     if (!state.repo) state.repoOrigin = null;
     const m = $('#main'); m.innerHTML = '';
 
-    // 工具栏：新建仓库 / 搜索公开仓库
-    m.append(el('div', { class: 'toolbar' },
-      el('button', { class: 'primary', title: '新建仓库', onclick: showCreateRepoDialog }, '＋ 新建'),
-      el('button', { title: '搜索 Gitee 公开仓库', onclick: () => showRepoSearch() }, '🔍 搜索')
+    // 工具栏：新建仓库 / 搜索框 / 搜索公开仓库
+    const searchInput = el('input', {
+      id: 'repoSearchInput', type: 'text', autocomplete: 'off',
+      value: state.searchKeyword || '',
+      placeholder: '搜索 Gitee 公开仓库，如 spring、后台管理',
+      style: 'width:100%; min-width:0; height:32px; padding:0 26px 0 10px;'
+    });
+    searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); runRepoSearch(); }
+    });
+    // 输入框内右侧的清除按钮，有内容时才显示
+    const clearBtn = el('button', {
+      class: 'ghost', title: '清除搜索内容', type: 'button', 'aria-label': '清除搜索内容',
+      style: 'position:absolute; right:4px; top:50%; transform:translateY(-50%); width:20px; height:20px; padding:0; border:0; border-radius:50%; background:transparent; color:var(--meta); font-size:13px; line-height:20px; text-align:center; display:' + (state.searchKeyword ? 'block' : 'none') + ';',
+      onclick: () => {
+        searchInput.value = ''; state.searchKeyword = '';
+        clearBtn.style.display = 'none';
+        searchInput.focus();
+      }
+    }, '✕');
+    searchInput.addEventListener('input', () => { clearBtn.style.display = searchInput.value ? 'block' : 'none'; });
+    const searchWrap = el('div', { style: 'position:relative; flex:1 1 0%; min-width:0; max-width:420px; display:flex; align-items:center;' }, searchInput, clearBtn);
+    m.append(el('div', { class: 'toolbar', style: 'flex-wrap:nowrap; align-items:center;' },
+      el('button', { class: 'primary', style: 'flex:0 0 auto; white-space:nowrap; height:32px; padding:0 12px;', title: '新建仓库', onclick: showCreateRepoDialog }, '＋ 新建'),
+      searchWrap,
+      el('button', { style: 'flex:0 0 auto; white-space:nowrap; height:32px; padding:0 12px;', title: '搜索 Gitee 公开仓库', onclick: () => runRepoSearch() }, '🔍 搜索')
     ));
 
     const list = el('div', { class: 'list' });
@@ -1002,43 +1024,173 @@
   async function renameDir(oldPath, newPath) { const files = await collectFiles(oldPath); if (!files.length) throw new Error('目录为空，无需移动'); for (const f of files) { const rel = f.path.startsWith(oldPath + '/') ? f.path.slice(oldPath.length + 1) : f.name; const target = newPath + '/' + rel; const data = await api(contentsUrl(f.path)); const content = b64Decode(data.content || ''); await createFile(target, content, `move: ${f.path} -> ${target}`); await deleteFile(f.path, data.sha, `move: ${f.path} -> ${target}`); } }
 
   // ============ Releases ============
-  function renderReleaseList(body, releases, onChange) {
-    if (!releases.length) {
-      body.append(el('div', { class: 'empty' }, '暂无 Release', el('br'), '点击右上角「＋ 新建」创建第一个发布'));
-      return;
-    }
-    for (const rel of releases) {
-      const card = el('div', { class: 'release-card' },
-        el('h3', {}, rel.tag_name + (rel.name && rel.name !== rel.tag_name ? ' · ' + rel.name : '')),
-        el('div', { class: 'sub' },
-          (rel.prerelease ? '预发布 · ' : '') + (rel.created_at ? new Date(rel.created_at).toLocaleString('zh-CN') : '')
-        )
-      );
-      if (rel.body) card.append(el('div', { class: 'rbody' }, rel.body));
-      card.append(el('div', { class: 'actions' },
-        el('button', { class: 'ghost', title: '编辑发布信息', onclick: () => editRelease(rel, onChange) }, '编辑'),
-        el('button', { class: 'ghost', title: '管理附件', onclick: () => showAttachments(rel) }, '附件')
-      ));
-      body.append(card);
-    }
+  function releaseWhen(rel) {
+    return rel && rel.created_at ? new Date(rel.created_at).toLocaleString('zh-CN') : '';
   }
 
+  function releaseBadge(text, tone) {
+    const tone2 = tone || 'normal';
+    const color = tone2 === 'primary' ? 'var(--accent)' : (tone2 === 'warn' ? '#e0a020' : 'var(--meta)');
+    return el('span', {
+      style: 'font-size:11px; line-height:18px; padding:0 7px; border-radius:9px; border:1px solid ' + color + '; color:' + color + '; white-space:nowrap;'
+    }, text);
+  }
+
+  // 单条发布详情（默认面板与历史面板共用）
+  function renderReleaseDetail(body, rel, onChanged, isLatest, total) {
+    body.innerHTML = '';
+    const badges = el('div', { style: 'display:flex; gap:6px; align-items:center; flex-wrap:wrap;' },
+      isLatest ? releaseBadge('最新', 'primary') : null,
+      rel.prerelease ? releaseBadge('预发布', 'warn') : null
+    );
+    body.append(el('div', { style: 'display:flex; gap:8px; align-items:center; flex-wrap:wrap;' },
+      el('span', { style: 'font-size:17px; font-weight:600;' }, rel.tag_name),
+      rel.name && rel.name !== rel.tag_name ? el('span', { style: 'color:var(--meta); font-size:13px;' }, rel.name) : null,
+      badges
+    ));
+    body.append(el('div', { class: 'sub', style: 'margin-top:6px;' },
+      releaseWhen(rel) + (rel.target_commitish ? ' · 基于 ' + rel.target_commitish : '') +
+      (total ? ' · 共 ' + total + ' 条发布' : '')
+    ));
+    body.append(el('div', {
+      class: 'rbody',
+      style: 'margin-top:14px; white-space:pre-wrap; word-break:break-word; max-height:46vh; overflow:auto;'
+    }, rel.body || '（无发布说明）'));
+    body.append(el('div', { class: 'actions', style: 'margin-top:16px;' },
+      el('button', { class: 'ghost', title: '编辑发布信息', onclick: () => editRelease(rel, onChanged) }, '编辑'),
+      el('button', { class: 'ghost', title: '管理附件', onclick: () => showAttachments(rel) }, '附件'),
+      el('button', {
+        class: 'ghost', title: '在 Gitee 网页查看该发布',
+        onclick: () => openExternalUrl(`https://gitee.com/${state.repo.owner}/${state.repo.name}/releases/tag/${encodeURIComponent(rel.tag_name)}`)
+      }, '网页')
+    ));
+  }
+
+  // 默认面板：只展示最新一条发布
   function showReleases() {
     if (!state.repo) return;
     const { owner, name } = state.repo;
+    const bodyBox = el('div', {}, el('div', { class: 'empty' }, '正在加载 Releases…'));
+    const m = showModal({
+      title: 'Releases · ' + name, wide: true,
+      headerButtons: [
+        { label: '＋ 新建', class: 'primary', title: '新建发布', onClick: () => showCreateRelease(() => reload()) },
+        { label: '📚 历史', title: '查看与管理全部历史发布', onClick: () => showReleaseHistory(() => reload()) }
+      ],
+      build: (body) => body.append(bodyBox)
+    });
+
     async function reload() {
       try {
-        const releases = await api(tq(`/repos/${owner}/${name}/releases?per_page=100`));
-        m.body.innerHTML = '';
-        renderReleaseList(m.body, Array.isArray(releases) ? releases : [], reload);
+        const list = await api(tq(`/repos/${owner}/${name}/releases?per_page=100`));
+        const releases = Array.isArray(list) ? list : [];
+        state.releases = releases;
+        if (!releases.length) {
+          bodyBox.innerHTML = '';
+          bodyBox.append(el('div', { class: 'empty' }, '暂无 Release', el('br'), '点击右上角「＋ 新建」创建第一个发布'));
+          return;
+        }
+        renderReleaseDetail(bodyBox, releases[0], () => reload(), true, releases.length);
+      } catch (e) { bodyBox.innerHTML = ''; bodyBox.append(el('div', { class: 'empty' }, '加载失败：' + e.message)); }
+    }
+    reload();
+    return m;
+  }
+
+  // 独立面板：历史发布列表
+  function showReleaseHistory(onChanged) {
+    if (!state.repo) return;
+    const { owner, name } = state.repo;
+    const listBox = el('div', {}, el('div', { class: 'empty' }, '正在加载历史发布…'));
+    const statusEl = el('div', { class: 'hint', style: 'margin:0 0 10px;' }, '');
+    const body = el('div', {}, statusEl, listBox);
+
+    const m = showModal({ title: '历史发布 · ' + name, wide: true, build: (b) => b.append(body) });
+
+    async function reload() {
+      try {
+        const list = await api(tq(`/repos/${owner}/${name}/releases?per_page=100`));
+        const releases = Array.isArray(list) ? list : [];
+        state.releases = releases;
+        statusEl.textContent = releases.length ? `共 ${releases.length} 条发布，按时间倒序；点击「查看」打开单条详情。` : '';
+        listBox.innerHTML = '';
+        if (!releases.length) {
+          listBox.append(el('div', { class: 'empty' }, '暂无历史发布'));
+          return;
+        }
+        releases.forEach((rel, i) => {
+          const row = el('div', {
+            class: 'item',
+            style: 'gap:10px; align-items:flex-start; padding:12px 14px;'
+          },
+            el('div', { style: 'flex:1; min-width:0;' },
+              el('div', { style: 'display:flex; gap:8px; align-items:center; flex-wrap:wrap;' },
+                el('span', { style: 'font-weight:600;' }, rel.tag_name),
+                i === 0 ? releaseBadge('最新', 'primary') : null,
+                rel.prerelease ? releaseBadge('预发布', 'warn') : null,
+                rel.name && rel.name !== rel.tag_name
+                  ? el('span', { style: 'font-size:12px; color:var(--meta);' }, rel.name) : null
+              ),
+              el('div', { class: 'sub', style: 'font-size:12px; margin-top:4px;' }, releaseWhen(rel) +
+                (rel.body ? ' · ' + (rel.body.length > 60 ? rel.body.slice(0, 60).replace(/\s+/g, ' ') + '…' : rel.body.replace(/\s+/g, ' ')) : ''))
+            ),
+            el('div', { class: 'actions', style: 'flex:0 0 auto;' },
+              el('button', { class: 'ghost', title: '查看该发布', onclick: () => showReleaseDetail(rel, reload) }, '查看'),
+              el('button', { class: 'ghost', title: '编辑发布信息', onclick: () => editRelease(rel, reload) }, '编辑'),
+              el('button', { class: 'ghost', title: '管理附件', onclick: () => showAttachments(rel) }, '附件'),
+              el('button', { class: 'ghost danger', title: '删除该发布', onclick: () => confirmDeleteRelease(rel, () => { reload(); if (onChanged) onChanged(); }) }, '删除')
+            )
+          );
+          listBox.append(row);
+        });
+      } catch (e) { listBox.innerHTML = ''; listBox.append(el('div', { class: 'empty' }, '加载失败：' + e.message)); }
+    }
+    reload();
+    return m;
+  }
+
+  // 单条发布详情面板（从历史列表进入，叠在历史面板之上）
+  function showReleaseDetail(rel, onChanged) {
+    if (!state.repo) return;
+    const { owner, name } = state.repo;
+    const bodyBox = el('div', {});
+    showModal({
+      title: rel.tag_name + ' · 发布详情', wide: true,
+      build: (b) => b.append(bodyBox),
+      headerButtons: [{ label: '← 历史', title: '返回历史发布列表', onClick: (close) => close() }]
+    });
+    renderReleaseDetail(bodyBox, rel, () => { refresh(); if (onChanged) onChanged(); }, false, 0);
+
+    async function refresh() {
+      try {
+        const list = await api(tq(`/repos/${owner}/${name}/releases?per_page=100`));
+        const found = (Array.isArray(list) ? list : []).find((r) => r.id === rel.id);
+        if (found) { rel = found; renderReleaseDetail(bodyBox, rel, refresh, false, 0); }
+        else { toast('该发布已不存在'); }
       } catch (e) { toast(e.message); }
     }
-    const m = showModal({
-      title: 'Releases · ' + state.repo.name, wide: true,
-      headerButtons: [{ label: '＋ 新建', class: 'primary', title: '新建发布', onClick: () => showCreateRelease(() => reload()) }],
-      build: (body) => body.append(el('div', { class: 'empty' }, '正在加载 Releases…'))
+  }
+
+  function confirmDeleteRelease(rel, after) {
+    if (!state.repo) return;
+    const { owner, name } = state.repo;
+    showModal({
+      title: '删除发布',
+      build: (body) => body.append(
+        el('div', {}, '确定删除发布「' + rel.tag_name + '」？'),
+        el('div', { class: 'hint' }, '仅删除该发布记录及其附件，不会删除标签本身；删除后不可恢复。')
+      ),
+      buttons: [
+        { label: '取消', onClick: (close) => close() },
+        { label: '删除', class: 'danger', onClick: async (close) => {
+            try {
+              await api(tq(`/repos/${owner}/${name}/releases/${rel.id}`), { method: 'DELETE' });
+              close(); toast('已删除发布 ' + rel.tag_name);
+              if (after) after();
+            } catch (e) { toast(e.message); }
+          } }
+      ]
     });
-    reload();
   }
 
   function validTag(tag) {
@@ -1402,31 +1554,16 @@
     catch (e) { toast('打开失败：' + e.message); renderRepoList(); }
   }
 
-  // 面板一：搜索框
-  function showRepoSearch(keyword) {
-    const kw0 = typeof keyword === 'string' ? keyword : '';
-    const input = el('input', { type: 'text', value: kw0, placeholder: '仓库名、说明或关键词，如 spring、后台管理', autocomplete: 'off', style: 'flex:1; min-width:0;' });
-    const go = () => {
-      const kw = input.value.trim();
-      if (!kw) return toast('请输入搜索关键词');
-      closeModal();
-      showRepoResults(kw);
-    };
-    let closeModal = () => {};
-    const m = showModal({
-      title: '搜索公开仓库',
-      wide: true,
-      build: (body) => body.append(
-        el('div', { class: 'up-row' }, input, el('button', { class: 'primary', onclick: go }, '搜索')),
-        el('div', { class: 'hint' }, '检索 Gitee 全部公开仓库，匹配仓库名与仓库说明；结果在独立面板中展示，可随时返回这里。')
-      )
-    });
-    closeModal = m.close;
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
-    setTimeout(() => input.focus(), 50);
+  // 主页面搜索框触发检索
+  function runRepoSearch() {
+    const input = document.getElementById('repoSearchInput');
+    const kw = (input && input.value ? input.value : '').trim();
+    if (!kw) { toast('请输入搜索关键词'); if (input) input.focus(); return; }
+    state.searchKeyword = kw;
+    showRepoResults(kw);
   }
 
-  // 面板二：搜索结果
+  // 搜索结果面板
   function showRepoResults(kw) {
     let closeSelf = () => {};
     const listEl = el('div', { class: 'list', style: 'margin-top:2px;' });
@@ -1480,9 +1617,7 @@
     const m = showModal({
       title: '搜索结果 · ' + kw,
       wide: true,
-      headerButtons: [
-        { label: '← 返回搜索', title: '回到搜索框', onClick: (close) => { close(); showRepoSearch(kw); } }
-      ],
+      headerButtons: [],
       build: (body) => body.append(statusEl, listEl, moreBox)
     });
     closeSelf = m.close;
