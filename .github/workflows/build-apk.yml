@@ -33,20 +33,19 @@ on:
         default: ''
 
 permissions:
-  contents: read
+  contents: write   # 改为 write，允许创建 Release
 
 jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      BUILD_TARGET:     ${{ inputs.build_target }}
+      BUILD_TARGET: ${{ inputs.build_target }}
       EXTRA_ASSETS_DIR: ${{ inputs.assets_dir }}
-      APP_NAME:         ${{ inputs.app_name }}
-      PACKAGE_NAME:     ${{ inputs.package_name }}
-      VERSION_NAME:     ${{ inputs.version_name }}
-      VERSION_CODE:     ${{ inputs.version_code }}
-      ICON_FILE:        ${{ inputs.icon_file }}
-
+      APP_NAME: ${{ inputs.app_name }}
+      PACKAGE_NAME: ${{ inputs.package_name }}
+      VERSION_NAME: ${{ inputs.version_name }}
+      VERSION_CODE: ${{ inputs.version_code }}
+      ICON_FILE: ${{ inputs.icon_file }}
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
@@ -86,14 +85,32 @@ jobs:
           SAFE_NAME=${SAFE_NAME:-app}
           mkdir -p dist
           cp android/app/build/outputs/apk/debug/app-debug.apk \
-             "dist/${SAFE_NAME}-${VERSION_NAME}-universal.apk"
+            "dist/${SAFE_NAME}-${VERSION_NAME}-universal.apk"
           echo "ARTIFACT_NAME=apk-${SAFE_NAME}-${VERSION_NAME}" >> "$GITHUB_ENV"
           ls -lh dist
 
-      - name: 上传 APK
+      - name: 上传 APK（Artifact，保留 30 天）
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.ARTIFACT_NAME }}
           path: dist/*.apk
           if-no-files-found: error
           retention-days: 30
+
+      # ======== 新增：构建成功后发布到 Release ========
+      - name: 发布 APK 到 Release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          # 使用 version_name + run_number 生成唯一 tag，避免手动触发时冲突
+          tag_name: "v${{ inputs.version_name }}-build.${{ github.run_number }}"
+          name: "${{ inputs.app_name }} v${{ inputs.version_name }} (Build ${{ github.run_number }})"
+          body: |
+            由 GitHub Actions 自动构建发布
+            - 版本：${{ inputs.version_name }} (${{ inputs.version_code }})
+            - 构建编号：${{ github.run_number }}
+            - 触发方式：${{ github.event_name }}
+          files: dist/*.apk
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
