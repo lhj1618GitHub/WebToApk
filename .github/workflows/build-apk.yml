@@ -1,4 +1,4 @@
-name: Build APK
+name: 打包 APK ﹠ 发布
 
 on:
   workflow_dispatch:
