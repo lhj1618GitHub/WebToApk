@@ -1,0 +1,5 @@
+﻿os4[智能服务]去广告，卸载会延长系统应用启动时间，直接删除下面目录内所有文件
+/storage/emulated/0/Android/data/com.miui.systemAdSolution/files，
+然后新建空白文件miad 就可以了
+
+
